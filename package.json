@@ -1,12 +1,14 @@
 {
   "name": "boxsizes",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "scripts": {
+    "build": "esbuild src/page-world.js --bundle --format=iife --target=chrome120 --banner:js=\"/* Built from src/page-world.js. Run npm run build after editing src. */\" --outfile=src/page-world.bundle.js && esbuild src/content.js --bundle --format=iife --target=chrome120 --banner:js=\"/* Built from src/content.js. Run npm run build after editing src. */\" --outfile=src/content.bundle.js",
     "test": "node --test test/fill.test.mjs"
   },
   "devDependencies": {
+    "esbuild": "^0.25.0",
     "jsdom": "^26.1.0"
   }
 }

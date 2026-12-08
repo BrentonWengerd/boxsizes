@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Box Sizes",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Fill ShipStation package dimensions from your saved box sizes.",
   "permissions": ["storage"],
   "host_permissions": [
@@ -29,8 +29,7 @@
         "*://ship4.shipstation.com/*",
         "*://*.shipstation.com/*"
       ],
-      "js": ["src/page-world.js"],
-      "type": "module",
+      "js": ["src/page-world.bundle.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },
@@ -39,8 +38,7 @@
         "*://ship4.shipstation.com/*",
         "*://*.shipstation.com/*"
       ],
-      "js": ["src/content.js"],
-      "type": "module",
+      "js": ["src/content.bundle.js"],
       "run_at": "document_idle"
     }
   ]

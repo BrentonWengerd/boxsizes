@@ -3,9 +3,23 @@ import { hostAllowed } from "./sites.js";
 import { CMD_ATTR, RES_ATTR, applyBox, inspectForm } from "./fill.js";
 import { WIDGET_CSS } from "./styles.js";
 
-if (hostAllowed(location.hostname)) mount();
+let resultObserver = null;
+let statusTimer = 0;
+let keyListener = null;
+let resizeListener = null;
+
+if (hostAllowed(location.hostname)) {
+  mount();
+  window.setInterval(() => {
+    if (!document.getElementById("boxsizes-root")) mount();
+  }, 2000);
+}
 
 function mount() {
+  if (resultObserver) resultObserver.disconnect();
+  window.clearInterval(statusTimer);
+  if (keyListener) document.removeEventListener("keydown", keyListener, true);
+  if (resizeListener) window.removeEventListener("resize", resizeListener);
   document.getElementById("boxsizes-root")?.remove();
 
   const host = document.createElement("div");
@@ -23,7 +37,8 @@ function mount() {
   pin(host, "font-family", '"Avenir Next", "Segoe UI", sans-serif');
   pin(host, "font-size", "14px");
   pin(host, "line-height", "1.35");
-  pin(host, "display", "none");
+  pin(host, "display", "block");
+  pin(host, "pointer-events", "auto");
   const shadow = host.attachShadow({ mode: "open" });
   const style = document.createElement("style");
   style.textContent = WIDGET_CSS;
@@ -34,7 +49,7 @@ function mount() {
   const dot = launcher.querySelector(".bs-dot");
 
   const panel = el("section", "bs-panel");
-  panel.hidden = true;
+  panel.hidden = false;
   panel.setAttribute("aria-label", "Box sizes");
   const header = el("div", "bs-header");
   const title = el("div", "bs-title", "Box sizes");
@@ -55,6 +70,7 @@ function mount() {
   const toast = el("div", "bs-toast");
   toast.hidden = true;
   toast.setAttribute("role", "status");
+  launcher.hidden = true;
   wrap.append(launcher, panel, toast);
   shadow.append(style, wrap);
   document.documentElement.appendChild(host);
@@ -209,7 +225,7 @@ function mount() {
     }
   }
 
-  const resultObserver = new MutationObserver(() => {
+  resultObserver = new MutationObserver(() => {
     const raw = document.documentElement.getAttribute(RES_ATTR);
     if (!raw) return;
     document.documentElement.removeAttribute(RES_ATTR);
@@ -239,18 +255,21 @@ function mount() {
   bindDrag(header, {
     ignore: (event) => Boolean(event.target.closest("button, input, a")),
   });
-  document.addEventListener("keydown", onKey, true);
-  window.addEventListener("resize", () => place(left, top));
+  keyListener = onKey;
+  resizeListener = () => place(left, top);
+  document.addEventListener("keydown", keyListener, true);
+  window.addEventListener("resize", resizeListener);
 
   render("");
   place(left, top);
-  window.setInterval(updateStatus, 800);
+  updateStatus();
+  statusTimer = window.setInterval(updateStatus, 800);
 
   storageGet({ open: true, autoFill: true, left: 16, top: 64 }).then((data) => {
+    if (!host.isConnected) return;
     place(Number(data.left) || 16, Number(data.top) || 64);
     setOpen(data.open !== false);
     setAuto(data.autoFill !== false);
-    pin(host, "display", "block");
     updateStatus();
   });
 

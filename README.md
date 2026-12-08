@@ -17,7 +17,7 @@ Two names do not match their saved size. The extension uses the saved inches:
 4. Select this folder.
 5. Open an order on https://ship4.shipstation.com/ and refresh the page.
 
-After a code change, click **Reload** on this extension, then refresh ShipStation.
+After a code change, run `npm run build`, click **Reload** on this extension, then refresh ShipStation. Chrome runs the built files. The page filler cannot use `import` — that syntax is what produced “Cannot use import statement outside a module.”
 
 ## Add a site
 
