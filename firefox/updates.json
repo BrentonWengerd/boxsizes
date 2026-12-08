@@ -1,0 +1,18 @@
+{
+  "addons": {
+    "boxsizes@berlinseeds.com": {
+      "updates": [
+        {
+          "version": "1.0.9",
+          "update_link": "https://github.com/BrentonWengerd/boxsizes/releases/download/firefox-v1.0.9/boxsizes-1.0.9.xpi",
+          "update_hash": "sha256:99246b820525f1b2f72a94f05b113ff95c7168b4bf8cf8dce5e6e0c2b6268520",
+          "applications": {
+            "gecko": {
+              "strict_min_version": "128.0"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
