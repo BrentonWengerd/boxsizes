@@ -8,13 +8,12 @@ export const WIDGET_CSS = `
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   button, input { font: inherit; color: inherit; }
-  .bs-wrap {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
+  .bs-wrap { display: contents; }
   .bs-launcher {
+    position: fixed;
+    top: 8px;
+    right: 14px;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -22,11 +21,13 @@ export const WIDGET_CSS = `
     background: #1f6a45;
     color: #fff;
     border-radius: 999px;
-    padding: 9px 14px 9px 10px;
-    font-weight: 600;
+    padding: 10px 16px 10px 12px;
+    font-size: 16px;
+    font-weight: 700;
     letter-spacing: 0.01em;
-    cursor: grab;
-    box-shadow: 0 10px 28px rgba(36, 28, 20, 0.2);
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 8px 22px rgba(36, 28, 20, 0.28);
   }
   .bs-launcher:focus-visible,
   .bs-hide:focus-visible,
@@ -37,22 +38,26 @@ export const WIDGET_CSS = `
     outline-offset: 2px;
   }
   .bs-mark {
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     border-radius: 4px;
     background: #fbf7f1;
-    box-shadow: inset 0 0 0 2px #1f6a45, inset 0 -5px 0 #d7efe2;
+    box-shadow: inset 0 0 0 2px #1f6a45, inset 0 -6px 0 #d7efe2;
   }
   .bs-dot {
-    width: 8px;
-    height: 8px;
+    width: 9px;
+    height: 9px;
     border-radius: 99px;
     background: #f0c36a;
   }
   .bs-dot.ready { background: #e9fff3; }
   .bs-panel {
-    width: 360px;
-    max-width: calc(100vw - 24px);
+    position: fixed;
+    left: 12px;
+    top: 68px;
+    z-index: 1;
+    width: 520px;
+    pointer-events: auto;
     background: #fbf7f1;
     border: 1px solid #e4d8c6;
     border-radius: 16px;
@@ -66,12 +71,12 @@ export const WIDGET_CSS = `
     align-items: center;
     gap: 8px;
     padding: 12px 12px 8px;
-    cursor: grab;
+    cursor: default;
     user-select: none;
   }
   .bs-title {
     font-weight: 700;
-    font-size: 15px;
+    font-size: 18px;
     margin-right: auto;
   }
   .bs-auto, .bs-hide {
@@ -104,7 +109,7 @@ export const WIDGET_CSS = `
   }
   .bs-list {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 8px;
     overflow: auto;
     padding: 0 12px 12px;
@@ -165,13 +170,22 @@ export const WIDGET_CSS = `
     color: #6e6256;
   }
   .bs-toast {
-    max-width: 360px;
+    position: fixed;
+    left: 12px;
+    bottom: 16px;
+    z-index: 2;
+    pointer-events: auto;
+    max-width: 420px;
     background: #241c14;
     color: #fbf7f1;
     border-radius: 10px;
     padding: 8px 10px;
     font-size: 13px;
     box-shadow: 0 8px 20px rgba(36, 28, 20, 0.2);
+  }
+  .bs-toast.bs-toast-warn {
+    background: #8a2a12;
+    font-weight: 600;
   }
   .bs-foot { padding-bottom: 12px; }
   @media (prefers-reduced-motion: reduce) {

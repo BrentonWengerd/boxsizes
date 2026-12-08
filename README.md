@@ -2,7 +2,9 @@
 
 Chrome extension that fills ShipStation package dimensions from Berlin Seeds' saved box list.
 
-On [ship4.shipstation.com](https://ship4.shipstation.com/), a **Boxes** button opens cards for each saved box. Click a card, or press its Control shortcut, and length, width, and height are filled with the saved size. With Auto on, choosing a package whose name matches a saved box fills that size too.
+On [ship4.shipstation.com](https://ship4.shipstation.com/), a **Boxes** button opens cards for each saved box. Click a card, or press its Control shortcut, and the widget picks that box in ShipStation's Package list, fills length, width, and height with the saved size, then reads the form back. If the package or any size didn't stick, a red message says what the order shows so staff can fix it before printing.
+
+With Auto on, picking a saved box yourself in ShipStation's own Package list also fills its saved size. Opening or switching orders never changes an order's size.
 
 Two names do not match their saved size. The extension uses the saved inches:
 

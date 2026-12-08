@@ -2,13 +2,20 @@ import { boxByName, formatSize, namesMatch } from "./boxes.js";
 import { hostAllowed } from "./sites.js";
 import {
   CMD_ATTR,
+  MENU_SELECTOR,
   RES_ATTR,
   applyBox,
   dimensionsMatch,
   fillDimensions,
+  findPackageControl,
   findSizeInputs,
   readPackageName,
 } from "./fill.js";
+
+// Auto only reacts to a package a person just picked in ShipStation's own
+// dropdown. Opening or switching orders changes the package name too, and
+// that must never rewrite an order's size.
+const ARM_MS = 10000;
 
 const previousCleanup = globalThis.__BOXSIZES_CLEANUP__;
 if (typeof previousCleanup === "function") previousCleanup();
@@ -42,6 +49,25 @@ function boot() {
   let pendingTimer = 0;
   let retryTimer = 0;
   let chain = Promise.resolve();
+  let armUntil = 0;
+
+  function armed() {
+    return Date.now() < armUntil;
+  }
+
+  function onUserAction(event) {
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
+    const target = path.find((node) => node && node.nodeType === 1);
+    if (!target || target.closest?.("#boxsizes-root")) return;
+    if (target.closest?.(MENU_SELECTOR) && armed()) {
+      armUntil = Date.now() + ARM_MS;
+      return;
+    }
+    const control = findPackageControl(document);
+    if (control && (control === target || control.contains(target))) {
+      armUntil = Date.now() + ARM_MS;
+    }
+  }
 
   function reply(payload) {
     document.documentElement.setAttribute(RES_ATTR, JSON.stringify({ ...payload, t: Date.now() }));
@@ -92,7 +118,8 @@ function boot() {
   }
 
   function applySeen(name) {
-    if (paused || !auto) {
+    if (paused || !auto || !armed()) {
+      lastName = readPackageName(document);
       armedName = "";
       return;
     }
@@ -123,6 +150,7 @@ function boot() {
     }
     lastName = name;
     armedName = name;
+    armUntil = 0;
     reply({ type: "auto", name: box.name, size: formatSize(box), mismatch: Boolean(box.mismatch) });
     reinforce(name, box);
   }
@@ -130,11 +158,13 @@ function boot() {
   function reinforce(name, box) {
     window.clearTimeout(retryTimer);
     let passes = 2;
+    const field = findSizeInputs(document).L;
     const again = () => {
       if (passes <= 0) return;
       passes -= 1;
       retryTimer = window.setTimeout(() => {
-        if (!paused && auto && namesMatch(readPackageName(document), name) && !dimensionsMatch(document, box)) {
+        const sameForm = findSizeInputs(document).L === field;
+        if (sameForm && !paused && auto && namesMatch(readPackageName(document), name) && !dimensionsMatch(document, box)) {
           fillDimensions(document, box, { focus: false });
         }
         again();
@@ -147,6 +177,13 @@ function boot() {
     if (!configured || !auto || paused) return;
     const name = readPackageName(document);
     if (!name || namesMatch(name, lastName) || namesMatch(name, armedName)) return;
+    if (!armed()) {
+      // A different order was opened, or ShipStation re-rendered. Remember
+      // its package and leave its size alone.
+      lastName = name;
+      armedName = name;
+      return;
+    }
     armedName = name;
     window.clearTimeout(pendingTimer);
     pendingTimer = window.setTimeout(() => applySeen(name), 250);
@@ -155,12 +192,16 @@ function boot() {
   const observer = new MutationObserver(onCommand);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: [CMD_ATTR] });
   const interval = window.setInterval(tick, 500);
+  document.addEventListener("pointerdown", onUserAction, true);
+  document.addEventListener("keydown", onUserAction, true);
   document.documentElement.setAttribute("data-boxsizes-page", "1");
   onCommand();
 
   globalThis.__BOXSIZES_CLEANUP__ = function cleanupBoxSizes() {
     observer.disconnect();
     window.clearInterval(interval);
+    document.removeEventListener("pointerdown", onUserAction, true);
+    document.removeEventListener("keydown", onUserAction, true);
     window.clearTimeout(pendingTimer);
     window.clearTimeout(retryTimer);
     document.documentElement.removeAttribute("data-boxsizes-page");

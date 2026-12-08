@@ -50,6 +50,9 @@
   function boxByShortcut(shortcut) {
     return BOXES.find((item) => item.shortcut === shortcut) || null;
   }
+  function boxByName(name) {
+    return BOXES.find((item) => namesMatch(item.name, name)) || null;
+  }
   function shortcutFromEvent(event) {
     if (!event || event.repeat) return "";
     if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return "";
@@ -81,6 +84,7 @@
   // src/fill.js
   var CMD_ATTR = "data-boxsizes-cmd";
   var RES_ATTR = "data-boxsizes-res";
+  var MENU_SELECTOR = '[role="listbox"], [role="menu"], #dropdown-wrapper-container, .dropdown-menu-top-level-wrapper';
   var SIZE_RE = /^(size(\s*\((in|inches|cm|centimeters)\))?|dimensions)$/i;
   var LETTER = {
     L: /^(l|length)\.?$/i,
@@ -366,11 +370,19 @@
     if (byRow) return { ...byRow, how: "row" };
     return { L: null, W: null, H: null, how: "" };
   }
+  function isNumberArrow(el2) {
+    const testid = (el2.getAttribute("data-testid") || "").toLowerCase();
+    if (testid.includes("number-arrow")) return true;
+    const aria = (el2.getAttribute("aria-label") || "").trim().toLowerCase();
+    return aria === "increase" || aria === "decrease";
+  }
   function isPackageControl(el2) {
     if (!el2 || el2.nodeType !== 1 || isHidden(el2)) return false;
     if (el2.id === "boxsizes-root" || el2.closest?.("#boxsizes-root")) return false;
+    if (isNumberArrow(el2)) return false;
     const tag = el2.tagName;
     if (tag === "SELECT") return true;
+    if (tag === "INPUT" && (el2.getAttribute("type") || "").toLowerCase() === "number") return false;
     if (tag === "INPUT" || tag === "TEXTAREA") return isEditableField(el2);
     const role = (el2.getAttribute("role") || "").toLowerCase();
     if (role === "combobox") return true;
@@ -412,9 +424,20 @@
     }
     return best;
   }
+  function packageByAria(doc, sizeSet) {
+    for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+      if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+      if (isPackageControl(holder) && !sizeSet.has(holder)) return holder;
+      const inner = deepQueryAll(holder, 'select, [role="combobox"], button').find((el2) => isPackageControl(el2) && !sizeSet.has(el2));
+      if (inner) return inner;
+    }
+    return null;
+  }
   function findPackageControl(doc) {
     const size = findSizeInputs(doc);
     const sizeSet = new Set([size.L, size.W, size.H].filter(Boolean));
+    const byAria = packageByAria(doc, sizeSet);
+    if (byAria) return byAria;
     const labels = findTextElements(doc, /^package$/i);
     let best = null;
     let bestScore = Infinity;
@@ -450,6 +473,21 @@
   }
   function readPackageName(doc) {
     return readControlText(findPackageControl(doc));
+  }
+  function parseDim(value) {
+    const n = parseFloat(String(value ?? "").replace(/,/g, "").trim());
+    return Number.isFinite(n) ? n : null;
+  }
+  function readDimensionValues(doc) {
+    const size = findSizeInputs(doc);
+    return {
+      L: size.L ? parseDim(size.L.value) : null,
+      W: size.W ? parseDim(size.W.value) : null,
+      H: size.H ? parseDim(size.H.value) : null
+    };
+  }
+  function sameDim(actual, expected) {
+    return actual !== null && Math.abs(actual - Number(expected)) < 1e-3;
   }
   function inspectForm(doc) {
     const size = findSizeInputs(doc);
@@ -524,16 +562,61 @@
     const lines = raw.split(/\n+/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
     return lines.length ? lines : [raw.replace(/\s+/g, " ").trim()];
   }
+  function ownText(el2) {
+    let text = "";
+    for (const child of el2.childNodes) {
+      if (child.nodeType === 3) text += child.nodeValue;
+    }
+    return text.replace(/\s+/g, " ").trim();
+  }
+  function exactName(el2, name) {
+    const own = ownText(el2);
+    if (namesMatch(own, name)) return true;
+    if (el2.childElementCount > 2) return false;
+    const text = (el2.textContent || "").replace(/\s+/g, " ").trim();
+    return text.length > 0 && text.length <= 48 && namesMatch(text, name);
+  }
   function findOption(doc, name, control) {
-    const nodes = deepQueryAll(doc, '[role="option"], [role="listbox"] li, [role="menu"] [role="menuitem"]');
-    return nodes.find((el2) => {
+    const roleNodes = deepQueryAll(doc, '[role="option"], [role="listbox"] li, [role="menu"] [role="menuitem"]');
+    const roleHit = roleNodes.find((el2) => {
       if (el2 === control || isHidden(el2)) return false;
       return textLines(el2).some((line) => namesMatch(line, name));
-    }) || null;
+    });
+    if (roleHit) return roleHit;
+    const menus = deepQueryAll(doc, MENU_SELECTOR).filter((el2) => !isHidden(el2));
+    for (const menu of menus) {
+      const hit = deepQueryAll(menu, "button, li, a, div, span").find((el2) => {
+        if (el2 === control || isHidden(el2) || !exactName(el2, name)) return false;
+        return !Array.from(el2.children).some((child) => exactName(child, name));
+      });
+      if (hit) return hit.closest("button, li, a, [role='option']") || hit;
+    }
+    const controlRect = control.getBoundingClientRect();
+    let best = null;
+    let bestScore = Infinity;
+    for (const el2 of deepQueryAll(doc, "li, button, div, span, a")) {
+      if (el2 === control || isHidden(el2) || !exactName(el2, name)) continue;
+      if (el2.querySelector("*") && Array.from(el2.children).some((child) => exactName(child, name))) continue;
+      const rect = el2.getBoundingClientRect();
+      const near = Math.abs((rect.top || 0) - (controlRect.bottom || 0)) + Math.abs((rect.left || 0) - (controlRect.left || 0));
+      const score = near + el2.childElementCount * 20;
+      if (score < bestScore) {
+        bestScore = score;
+        best = el2;
+      }
+    }
+    return best;
   }
   function activate(el2) {
     const view = viewOf(el2);
-    el2.dispatchEvent(new view.MouseEvent("mousedown", { bubbles: true, composed: true, cancelable: true }));
+    const opts = { bubbles: true, composed: true, cancelable: true, view };
+    if (typeof el2.scrollIntoView === "function") el2.scrollIntoView({ block: "nearest" });
+    if (view.PointerEvent) {
+      el2.dispatchEvent(new view.PointerEvent("pointerdown", opts));
+      el2.dispatchEvent(new view.PointerEvent("pointerup", opts));
+    }
+    el2.dispatchEvent(new view.MouseEvent("mousedown", opts));
+    el2.dispatchEvent(new view.MouseEvent("mouseup", opts));
     if (typeof el2.click === "function") el2.click();
   }
   function pressKey(el2, key) {
@@ -578,8 +661,8 @@
     const option = findOption(doc, name, control);
     if (option) {
       activate(option);
-      await delay(80);
-      return true;
+      await delay(200);
+      return namesMatch(readPackageName(doc), name);
     }
     pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
     return false;
@@ -594,27 +677,45 @@
     return { name, l, w, h, mismatch: Boolean(box2.mismatch), shortcut: box2.shortcut || "" };
   }
   var applyGeneration = 0;
+  function checkApplied(doc, box2) {
+    const packageName = readPackageName(doc);
+    const got = readDimensionValues(doc);
+    const packageOk = namesMatch(packageName, box2.name);
+    const dimsOk = sameDim(got.L, box2.l) && sameDim(got.W, box2.w) && sameDim(got.H, box2.h);
+    return { packageOk, dimsOk, packageName, got };
+  }
   async function applyBox(doc, box2, { focus = true } = {}) {
     const safe = sanitizeBox(box2);
-    if (!safe) return { packageSet: false, dimsSet: false };
+    if (!safe) return { packageSet: false, dimsSet: false, verified: false };
     const generation = ++applyGeneration;
-    const already = namesMatch(readPackageName(doc), safe.name);
-    let dimsSet = fillDimensions(doc, safe, { focus });
-    let packageSet = already;
-    if (!already) {
+    const stale = (packageSet2, dimsSet2) => ({ packageSet: packageSet2, dimsSet: dimsSet2, verified: false, stale: true });
+    let packageSet = namesMatch(readPackageName(doc), safe.name);
+    if (!packageSet) {
       try {
         packageSet = await choosePackage(doc, safe.name);
       } catch (error) {
         packageSet = false;
       }
-      if (generation !== applyGeneration) return { packageSet, dimsSet };
-      if (packageSet) {
-        await delay(320);
-        if (generation !== applyGeneration) return { packageSet, dimsSet };
-        dimsSet = fillDimensions(doc, safe, { focus }) || dimsSet;
-      }
+      if (generation !== applyGeneration) return stale(packageSet, false);
+      await delay(320);
+      if (generation !== applyGeneration) return stale(packageSet, false);
     }
-    return { packageSet, dimsSet };
+    let dimsSet = false;
+    let check = null;
+    for (let pass = 0; pass < 2; pass += 1) {
+      dimsSet = fillDimensions(doc, safe, { focus }) || dimsSet;
+      await delay(pass === 0 ? 250 : 400);
+      if (generation !== applyGeneration) return stale(packageSet, dimsSet);
+      check = checkApplied(doc, safe);
+      if (check.dimsOk) break;
+    }
+    return {
+      packageSet: check.packageOk,
+      dimsSet,
+      verified: check.packageOk && check.dimsOk,
+      packageName: check.packageName,
+      got: check.got
+    };
   }
 
   // src/styles.js
@@ -628,13 +729,12 @@
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   button, input { font: inherit; color: inherit; }
-  .bs-wrap {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
+  .bs-wrap { display: contents; }
   .bs-launcher {
+    position: fixed;
+    top: 8px;
+    right: 14px;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -642,11 +742,13 @@
     background: #1f6a45;
     color: #fff;
     border-radius: 999px;
-    padding: 9px 14px 9px 10px;
-    font-weight: 600;
+    padding: 10px 16px 10px 12px;
+    font-size: 16px;
+    font-weight: 700;
     letter-spacing: 0.01em;
-    cursor: grab;
-    box-shadow: 0 10px 28px rgba(36, 28, 20, 0.2);
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 8px 22px rgba(36, 28, 20, 0.28);
   }
   .bs-launcher:focus-visible,
   .bs-hide:focus-visible,
@@ -657,22 +759,26 @@
     outline-offset: 2px;
   }
   .bs-mark {
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     border-radius: 4px;
     background: #fbf7f1;
-    box-shadow: inset 0 0 0 2px #1f6a45, inset 0 -5px 0 #d7efe2;
+    box-shadow: inset 0 0 0 2px #1f6a45, inset 0 -6px 0 #d7efe2;
   }
   .bs-dot {
-    width: 8px;
-    height: 8px;
+    width: 9px;
+    height: 9px;
     border-radius: 99px;
     background: #f0c36a;
   }
   .bs-dot.ready { background: #e9fff3; }
   .bs-panel {
-    width: 360px;
-    max-width: calc(100vw - 24px);
+    position: fixed;
+    left: 12px;
+    top: 68px;
+    z-index: 1;
+    width: 520px;
+    pointer-events: auto;
     background: #fbf7f1;
     border: 1px solid #e4d8c6;
     border-radius: 16px;
@@ -686,12 +792,12 @@
     align-items: center;
     gap: 8px;
     padding: 12px 12px 8px;
-    cursor: grab;
+    cursor: default;
     user-select: none;
   }
   .bs-title {
     font-weight: 700;
-    font-size: 15px;
+    font-size: 18px;
     margin-right: auto;
   }
   .bs-auto, .bs-hide {
@@ -724,7 +830,7 @@
   }
   .bs-list {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 8px;
     overflow: auto;
     padding: 0 12px 12px;
@@ -785,13 +891,22 @@
     color: #6e6256;
   }
   .bs-toast {
-    max-width: 360px;
+    position: fixed;
+    left: 12px;
+    bottom: 16px;
+    z-index: 2;
+    pointer-events: auto;
+    max-width: 420px;
     background: #241c14;
     color: #fbf7f1;
     border-radius: 10px;
     padding: 8px 10px;
     font-size: 13px;
     box-shadow: 0 8px 20px rgba(36, 28, 20, 0.2);
+  }
+  .bs-toast.bs-toast-warn {
+    background: #8a2a12;
+    font-weight: 600;
   }
   .bs-foot { padding-bottom: 12px; }
   @media (prefers-reduced-motion: reduce) {
@@ -820,19 +935,20 @@
     host.id = "boxsizes-root";
     pin(host, "position", "fixed");
     pin(host, "z-index", "2147483646");
+    pin(host, "inset", "0");
     pin(host, "margin", "0");
     pin(host, "padding", "0");
     pin(host, "border", "0");
     pin(host, "background", "transparent");
-    pin(host, "width", "max-content");
-    pin(host, "height", "max-content");
-    pin(host, "max-width", "380px");
+    pin(host, "width", "auto");
+    pin(host, "height", "auto");
+    pin(host, "max-width", "none");
     pin(host, "color", "#241c14");
     pin(host, "font-family", '"Avenir Next", "Segoe UI", sans-serif');
     pin(host, "font-size", "14px");
     pin(host, "line-height", "1.35");
     pin(host, "display", "block");
-    pin(host, "pointer-events", "auto");
+    pin(host, "pointer-events", "none");
     const shadow = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = WIDGET_CSS;
@@ -848,7 +964,7 @@
     const title = el("div", "bs-title", "Box sizes");
     const autoButton = el("button", "bs-auto", "Auto");
     autoButton.type = "button";
-    autoButton.title = "When the package name matches a saved box, fill its saved size.";
+    autoButton.title = "When you pick a saved box in ShipStation's Package list, fill its saved size.";
     const hideButton = el("button", "bs-hide", "Hide");
     hideButton.type = "button";
     header.append(title, autoButton, hideButton);
@@ -858,52 +974,72 @@
     search.setAttribute("aria-label", "Search boxes");
     const status = el("p", "bs-status", "Looking for the package fields\u2026");
     const list = el("div", "bs-list");
-    const foot = el("p", "bs-foot", "Drag the header to move. Shortcuts use the Control key.");
+    const foot = el("p", "bs-foot", "Shortcuts use the Control key.");
     panel.append(header, search, status, list, foot);
     const toast = el("div", "bs-toast");
     toast.hidden = true;
     toast.setAttribute("role", "status");
-    launcher.hidden = true;
     wrap.append(launcher, panel, toast);
     shadow.append(style, wrap);
     document.documentElement.appendChild(host);
     let open = true;
     let autoFill = true;
     let left = 16;
-    let top = 64;
+    let top = 72;
+    let fittedWidth = 0;
+    let fittedToColumn = false;
+    let fitTries = 0;
+    let seenPath = location.pathname;
     let activeName = "";
     let applying = false;
     let toastTimer = 0;
     let seq = 0;
     const pending = /* @__PURE__ */ new Map();
-    function place(nextLeft, nextTop) {
+    function place(nextLeft, nextTop, nextWidth) {
       const pos = clampPos(nextLeft, nextTop);
       left = pos.left;
-      top = pos.top;
-      pin(host, "left", `${left}px`);
-      pin(host, "top", `${top}px`);
-      panel.style.maxHeight = `${Math.max(220, window.innerHeight - top - 12)}px`;
+      top = Math.max(68, pos.top);
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+      if (nextWidth) panel.style.width = `${nextWidth}px`;
+      panel.style.maxHeight = `${Math.max(240, window.innerHeight - top - 12)}px`;
+    }
+    function dock() {
+      if (!open) return;
+      const edgeLeft = 12;
+      const columnLeft = findShipmentColumnLeft();
+      if (columnLeft && columnLeft - edgeLeft > 320) {
+        fittedWidth = Math.round(columnLeft - edgeLeft - 8);
+        fittedToColumn = true;
+      } else if (!fittedWidth) {
+        const sidebar = findTextRect(/^show sidebar$/i, true);
+        fittedWidth = sidebar && sidebar.left > 480 ? Math.round(sidebar.left - edgeLeft - 8) : 560;
+      }
+      place(edgeLeft, 68, fittedWidth);
     }
     function setOpen(next) {
       open = next;
       panel.hidden = !open;
-      launcher.hidden = open;
+      launcher.setAttribute("aria-pressed", next ? "true" : "false");
+      dock();
       storageSet({ open });
     }
     function setAuto(next) {
       autoFill = next;
       autoButton.setAttribute("aria-pressed", next ? "true" : "false");
-      autoButton.title = next ? "Auto-fill is on. A matching package name fills its saved size." : "Auto-fill is off. Click a card or use a Control shortcut.";
+      autoButton.title = next ? "Auto-fill is on. Picking a saved box in ShipStation's Package list fills its saved size. Opening an order never changes it." : "Auto-fill is off. Click a card or use a Control shortcut.";
       send({ type: "config", autoFill });
       storageSet({ autoFill });
     }
     function showToast(message) {
       toast.textContent = message;
       toast.hidden = false;
+      const warn = message.startsWith("\u26A0");
+      toast.classList.toggle("bs-toast-warn", warn);
       window.clearTimeout(toastTimer);
       toastTimer = window.setTimeout(() => {
         toast.hidden = true;
-      }, 2800);
+      }, warn ? 9e3 : 2800);
     }
     function render(query) {
       const q = query.trim().toLowerCase();
@@ -947,6 +1083,11 @@
       const pageReady = document.documentElement.hasAttribute("data-boxsizes-page");
       const form = inspectForm(document);
       dot.classList.toggle("ready", form.ready);
+      if (!applying) {
+        const current = form.packageName ? boxByName(form.packageName) : null;
+        const name = current ? current.name : "";
+        if (name !== activeName) markActive(name);
+      }
       let text = "Waiting for the shipment form.";
       if (!pageReady) {
         text = "Refresh this page so box sizes can fill the form.";
@@ -969,7 +1110,7 @@
         const timer = window.setTimeout(() => {
           pending.delete(id);
           resolve(null);
-        }, 2200);
+        }, 5e3);
         pending.set(id, (result) => {
           window.clearTimeout(timer);
           resolve(result);
@@ -1026,23 +1167,36 @@
     search.addEventListener("input", () => render(search.value));
     hideButton.addEventListener("click", () => setOpen(false));
     autoButton.addEventListener("click", () => setAuto(!autoFill));
-    bindDrag(launcher, { onClick: () => setOpen(true) });
-    bindDrag(header, {
-      ignore: (event) => Boolean(event.target.closest("button, input, a"))
-    });
+    launcher.addEventListener("click", () => setOpen(!open));
     keyListener = onKey;
-    resizeListener = () => place(left, top);
+    resizeListener = () => dock();
     document.addEventListener("keydown", keyListener, true);
     window.addEventListener("resize", resizeListener);
     render("");
-    place(left, top);
+    if (onOrdersPage()) setOpen(true);
+    dock();
+    window.requestAnimationFrame(() => {
+      if (host.isConnected) dock();
+    });
     updateStatus();
-    statusTimer = window.setInterval(updateStatus, 800);
-    storageGet({ open: true, autoFill: true, left: 16, top: 64 }).then((data) => {
+    statusTimer = window.setInterval(() => {
+      updateStatus();
+      if (location.pathname !== seenPath) {
+        seenPath = location.pathname;
+        fittedToColumn = false;
+        fitTries = 0;
+        if (onOrdersPage()) setOpen(true);
+      }
+      if (open && !fittedToColumn && fitTries < 40) {
+        fitTries += 1;
+        dock();
+      }
+    }, 400);
+    storageGet({ autoFill: true }).then((data) => {
       if (!host.isConnected) return;
-      place(Number(data.left) || 16, Number(data.top) || 64);
-      setOpen(data.open !== false);
       setAuto(data.autoFill !== false);
+      if (onOrdersPage()) setOpen(true);
+      dock();
       updateStatus();
     });
     function onKey(event) {
@@ -1059,38 +1213,17 @@
       event.stopPropagation();
       onApply(box2);
     }
-    function bindDrag(handle, { onClick, ignore } = {}) {
-      handle.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
-        if (ignore && ignore(event)) return;
-        event.preventDefault();
-        const startX = event.clientX;
-        const startY = event.clientY;
-        const originLeft = left;
-        const originTop = top;
-        let moved = false;
-        function move(ev) {
-          const dx = ev.clientX - startX;
-          const dy = ev.clientY - startY;
-          if (!moved && Math.hypot(dx, dy) < 4) return;
-          moved = true;
-          place(originLeft + dx, originTop + dy);
-        }
-        function up() {
-          handle.removeEventListener("pointermove", move);
-          handle.removeEventListener("pointerup", up);
-          if (moved) storageSet({ left, top });
-          else if (onClick) onClick();
-        }
-        handle.addEventListener("pointermove", move);
-        handle.addEventListener("pointerup", up);
-      });
-    }
   }
   function describe(box2, result) {
     const size = formatSize(box2);
     if (!result || !result.dimsSet && !result.packageSet) {
       return "Couldn't find the package size fields. Open an order, then try again.";
+    }
+    if (result.verified === false && !result.stale) {
+      const got = result.got || {};
+      const shown = [got.L, got.W, got.H].map((v) => v === null || v === void 0 ? "?" : v).join(" \xD7 ");
+      const pkg = result.packageName || "not set";
+      return `\u26A0 Check this order: package is \u201C${pkg}\u201D, size is ${shown}. Expected ${box2.name} at ${size}.`;
     }
     if (result.dimsSet && box2.mismatch) return `Applied saved size ${size}`;
     if (result.dimsSet && result.packageSet) return `Applied ${box2.name}`;
@@ -1113,6 +1246,86 @@
   }
   function pin(node, prop, value) {
     node.style.setProperty(prop, value, "important");
+  }
+  function onOrdersPage() {
+    return /\/orders(\/|$)/.test(location.pathname);
+  }
+  function ownText2(node) {
+    let text = "";
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) text += child.nodeValue;
+    }
+    return text.replace(/\s+/g, " ").trim();
+  }
+  function findShipmentColumnLeft() {
+    const labels = [];
+    collectShipmentLabels(document.body, labels);
+    if (!labels.length) return null;
+    labels.sort((a, b) => b.rect.left - a.rect.left || a.rect.top - b.rect.top);
+    return columnEdge(labels[0].node, labels[0].rect);
+  }
+  function collectShipmentLabels(root, labels) {
+    if (!root || !root.querySelectorAll) return;
+    const nodes = root.querySelectorAll("h1, h2, h3, h4, h5, label, span, div, p, button, a");
+    for (const node of nodes) {
+      if (node.id === "boxsizes-root") continue;
+      const text = compactLabel(node);
+      if (!/^configure\s+shipment$/i.test(text)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 40 || rect.width > 460 || rect.height < 8 || rect.height > 72) continue;
+      if (rect.bottom < 0 || rect.top > window.innerHeight * 0.6) continue;
+      if (rect.left < window.innerWidth * 0.34) continue;
+      labels.push({ node, rect });
+    }
+    const hosts = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    for (const node of hosts) {
+      if (node.id === "boxsizes-root") continue;
+      if (node.shadowRoot) collectShipmentLabels(node.shadowRoot, labels);
+    }
+  }
+  function compactLabel(node) {
+    const own = ownText2(node);
+    if (/^configure\s+shipment$/i.test(own)) return own;
+    if (node.childElementCount > 8) return "";
+    const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+    if (text.length > 32) return "";
+    return text;
+  }
+  function columnEdge(node, labelRect) {
+    let edge = labelRect.left;
+    let current = node;
+    for (let i = 0; i < 10; i += 1) {
+      const parent = parentOf(current);
+      if (!parent || parent === document.body || parent === document.documentElement) break;
+      const rect = parent.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8) break;
+      if (rect.left < window.innerWidth * 0.28) break;
+      if (rect.left < edge - 72) break;
+      if (rect.width > window.innerWidth * 0.62) break;
+      if (rect.left > labelRect.left + 8) break;
+      edge = Math.min(edge, rect.left);
+      current = parent;
+    }
+    return edge;
+  }
+  function parentOf(node) {
+    if (node.parentElement) return node.parentElement;
+    const root = node.getRootNode ? node.getRootNode() : null;
+    return root && root.host ? root.host : null;
+  }
+  function findTextRect(pattern, preferRight) {
+    if (!document.body) return null;
+    const nodes = document.body.querySelectorAll("h1, h2, h3, h4, label, span, div, p, button, a");
+    let best = null;
+    for (const node of nodes) {
+      const own = ownText2(node);
+      const text = own || (node.childElementCount <= 2 ? (node.textContent || "").replace(/\s+/g, " ").trim() : "");
+      if (!pattern.test(text)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 8 || rect.height < 8 || rect.bottom < 0 || rect.top > window.innerHeight) continue;
+      if (!best || (preferRight ? rect.left > best.left : rect.left < best.left)) best = rect;
+    }
+    return best;
   }
   function clampPos(x, y) {
     const maxLeft = Math.max(8, window.innerWidth - 72);

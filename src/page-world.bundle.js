@@ -74,6 +74,7 @@
   // src/fill.js
   var CMD_ATTR = "data-boxsizes-cmd";
   var RES_ATTR = "data-boxsizes-res";
+  var MENU_SELECTOR = '[role="listbox"], [role="menu"], #dropdown-wrapper-container, .dropdown-menu-top-level-wrapper';
   var SIZE_RE = /^(size(\s*\((in|inches|cm|centimeters)\))?|dimensions)$/i;
   var LETTER = {
     L: /^(l|length)\.?$/i,
@@ -359,11 +360,19 @@
     if (byRow) return { ...byRow, how: "row" };
     return { L: null, W: null, H: null, how: "" };
   }
+  function isNumberArrow(el) {
+    const testid = (el.getAttribute("data-testid") || "").toLowerCase();
+    if (testid.includes("number-arrow")) return true;
+    const aria = (el.getAttribute("aria-label") || "").trim().toLowerCase();
+    return aria === "increase" || aria === "decrease";
+  }
   function isPackageControl(el) {
     if (!el || el.nodeType !== 1 || isHidden(el)) return false;
     if (el.id === "boxsizes-root" || el.closest?.("#boxsizes-root")) return false;
+    if (isNumberArrow(el)) return false;
     const tag = el.tagName;
     if (tag === "SELECT") return true;
+    if (tag === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "number") return false;
     if (tag === "INPUT" || tag === "TEXTAREA") return isEditableField(el);
     const role = (el.getAttribute("role") || "").toLowerCase();
     if (role === "combobox") return true;
@@ -405,9 +414,20 @@
     }
     return best;
   }
+  function packageByAria(doc, sizeSet) {
+    for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+      if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+      if (isPackageControl(holder) && !sizeSet.has(holder)) return holder;
+      const inner = deepQueryAll(holder, 'select, [role="combobox"], button').find((el) => isPackageControl(el) && !sizeSet.has(el));
+      if (inner) return inner;
+    }
+    return null;
+  }
   function findPackageControl(doc) {
     const size = findSizeInputs(doc);
     const sizeSet = new Set([size.L, size.W, size.H].filter(Boolean));
+    const byAria = packageByAria(doc, sizeSet);
+    if (byAria) return byAria;
     const labels = findTextElements(doc, /^package$/i);
     let best = null;
     let bestScore = Infinity;
@@ -523,16 +543,61 @@
     const lines = raw.split(/\n+/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
     return lines.length ? lines : [raw.replace(/\s+/g, " ").trim()];
   }
+  function ownText(el) {
+    let text = "";
+    for (const child of el.childNodes) {
+      if (child.nodeType === 3) text += child.nodeValue;
+    }
+    return text.replace(/\s+/g, " ").trim();
+  }
+  function exactName(el, name) {
+    const own = ownText(el);
+    if (namesMatch(own, name)) return true;
+    if (el.childElementCount > 2) return false;
+    const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+    return text.length > 0 && text.length <= 48 && namesMatch(text, name);
+  }
   function findOption(doc, name, control) {
-    const nodes = deepQueryAll(doc, '[role="option"], [role="listbox"] li, [role="menu"] [role="menuitem"]');
-    return nodes.find((el) => {
+    const roleNodes = deepQueryAll(doc, '[role="option"], [role="listbox"] li, [role="menu"] [role="menuitem"]');
+    const roleHit = roleNodes.find((el) => {
       if (el === control || isHidden(el)) return false;
       return textLines(el).some((line) => namesMatch(line, name));
-    }) || null;
+    });
+    if (roleHit) return roleHit;
+    const menus = deepQueryAll(doc, MENU_SELECTOR).filter((el) => !isHidden(el));
+    for (const menu of menus) {
+      const hit = deepQueryAll(menu, "button, li, a, div, span").find((el) => {
+        if (el === control || isHidden(el) || !exactName(el, name)) return false;
+        return !Array.from(el.children).some((child) => exactName(child, name));
+      });
+      if (hit) return hit.closest("button, li, a, [role='option']") || hit;
+    }
+    const controlRect = control.getBoundingClientRect();
+    let best = null;
+    let bestScore = Infinity;
+    for (const el of deepQueryAll(doc, "li, button, div, span, a")) {
+      if (el === control || isHidden(el) || !exactName(el, name)) continue;
+      if (el.querySelector("*") && Array.from(el.children).some((child) => exactName(child, name))) continue;
+      const rect = el.getBoundingClientRect();
+      const near = Math.abs((rect.top || 0) - (controlRect.bottom || 0)) + Math.abs((rect.left || 0) - (controlRect.left || 0));
+      const score = near + el.childElementCount * 20;
+      if (score < bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
   }
   function activate(el) {
     const view = viewOf(el);
-    el.dispatchEvent(new view.MouseEvent("mousedown", { bubbles: true, composed: true, cancelable: true }));
+    const opts = { bubbles: true, composed: true, cancelable: true, view };
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+    if (view.PointerEvent) {
+      el.dispatchEvent(new view.PointerEvent("pointerdown", opts));
+      el.dispatchEvent(new view.PointerEvent("pointerup", opts));
+    }
+    el.dispatchEvent(new view.MouseEvent("mousedown", opts));
+    el.dispatchEvent(new view.MouseEvent("mouseup", opts));
     if (typeof el.click === "function") el.click();
   }
   function pressKey(el, key) {
@@ -577,8 +642,8 @@
     const option = findOption(doc, name, control);
     if (option) {
       activate(option);
-      await delay(80);
-      return true;
+      await delay(200);
+      return namesMatch(readPackageName(doc), name);
     }
     pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
     return false;
@@ -593,30 +658,49 @@
     return { name, l, w, h, mismatch: Boolean(box2.mismatch), shortcut: box2.shortcut || "" };
   }
   var applyGeneration = 0;
+  function checkApplied(doc, box2) {
+    const packageName = readPackageName(doc);
+    const got = readDimensionValues(doc);
+    const packageOk = namesMatch(packageName, box2.name);
+    const dimsOk = sameDim(got.L, box2.l) && sameDim(got.W, box2.w) && sameDim(got.H, box2.h);
+    return { packageOk, dimsOk, packageName, got };
+  }
   async function applyBox(doc, box2, { focus = true } = {}) {
     const safe = sanitizeBox(box2);
-    if (!safe) return { packageSet: false, dimsSet: false };
+    if (!safe) return { packageSet: false, dimsSet: false, verified: false };
     const generation = ++applyGeneration;
-    const already = namesMatch(readPackageName(doc), safe.name);
-    let dimsSet = fillDimensions(doc, safe, { focus });
-    let packageSet = already;
-    if (!already) {
+    const stale = (packageSet2, dimsSet2) => ({ packageSet: packageSet2, dimsSet: dimsSet2, verified: false, stale: true });
+    let packageSet = namesMatch(readPackageName(doc), safe.name);
+    if (!packageSet) {
       try {
         packageSet = await choosePackage(doc, safe.name);
       } catch (error) {
         packageSet = false;
       }
-      if (generation !== applyGeneration) return { packageSet, dimsSet };
-      if (packageSet) {
-        await delay(320);
-        if (generation !== applyGeneration) return { packageSet, dimsSet };
-        dimsSet = fillDimensions(doc, safe, { focus }) || dimsSet;
-      }
+      if (generation !== applyGeneration) return stale(packageSet, false);
+      await delay(320);
+      if (generation !== applyGeneration) return stale(packageSet, false);
     }
-    return { packageSet, dimsSet };
+    let dimsSet = false;
+    let check = null;
+    for (let pass = 0; pass < 2; pass += 1) {
+      dimsSet = fillDimensions(doc, safe, { focus }) || dimsSet;
+      await delay(pass === 0 ? 250 : 400);
+      if (generation !== applyGeneration) return stale(packageSet, dimsSet);
+      check = checkApplied(doc, safe);
+      if (check.dimsOk) break;
+    }
+    return {
+      packageSet: check.packageOk,
+      dimsSet,
+      verified: check.packageOk && check.dimsOk,
+      packageName: check.packageName,
+      got: check.got
+    };
   }
 
   // src/page-world.js
+  var ARM_MS = 1e4;
   var previousCleanup = globalThis.__BOXSIZES_CLEANUP__;
   if (typeof previousCleanup === "function") previousCleanup();
   if (!hostAllowed(location.hostname)) {
@@ -646,6 +730,23 @@
     let pendingTimer = 0;
     let retryTimer = 0;
     let chain = Promise.resolve();
+    let armUntil = 0;
+    function armed() {
+      return Date.now() < armUntil;
+    }
+    function onUserAction(event) {
+      const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
+      const target = path.find((node) => node && node.nodeType === 1);
+      if (!target || target.closest?.("#boxsizes-root")) return;
+      if (target.closest?.(MENU_SELECTOR) && armed()) {
+        armUntil = Date.now() + ARM_MS;
+        return;
+      }
+      const control = findPackageControl(document);
+      if (control && (control === target || control.contains(target))) {
+        armUntil = Date.now() + ARM_MS;
+      }
+    }
     function reply(payload) {
       document.documentElement.setAttribute(RES_ATTR, JSON.stringify({ ...payload, t: Date.now() }));
     }
@@ -691,7 +792,8 @@
       chain = chain.then(() => runCommand(data)).catch((error) => debug(error));
     }
     function applySeen(name) {
-      if (paused || !auto) {
+      if (paused || !auto || !armed()) {
+        lastName = readPackageName(document);
         armedName = "";
         return;
       }
@@ -722,17 +824,20 @@
       }
       lastName = name;
       armedName = name;
+      armUntil = 0;
       reply({ type: "auto", name: box2.name, size: formatSize(box2), mismatch: Boolean(box2.mismatch) });
       reinforce(name, box2);
     }
     function reinforce(name, box2) {
       window.clearTimeout(retryTimer);
       let passes = 2;
+      const field = findSizeInputs(document).L;
       const again = () => {
         if (passes <= 0) return;
         passes -= 1;
         retryTimer = window.setTimeout(() => {
-          if (!paused && auto && namesMatch(readPackageName(document), name) && !dimensionsMatch(document, box2)) {
+          const sameForm = findSizeInputs(document).L === field;
+          if (sameForm && !paused && auto && namesMatch(readPackageName(document), name) && !dimensionsMatch(document, box2)) {
             fillDimensions(document, box2, { focus: false });
           }
           again();
@@ -744,6 +849,11 @@
       if (!configured || !auto || paused) return;
       const name = readPackageName(document);
       if (!name || namesMatch(name, lastName) || namesMatch(name, armedName)) return;
+      if (!armed()) {
+        lastName = name;
+        armedName = name;
+        return;
+      }
       armedName = name;
       window.clearTimeout(pendingTimer);
       pendingTimer = window.setTimeout(() => applySeen(name), 250);
@@ -751,11 +861,15 @@
     const observer = new MutationObserver(onCommand);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: [CMD_ATTR] });
     const interval = window.setInterval(tick, 500);
+    document.addEventListener("pointerdown", onUserAction, true);
+    document.addEventListener("keydown", onUserAction, true);
     document.documentElement.setAttribute("data-boxsizes-page", "1");
     onCommand();
     globalThis.__BOXSIZES_CLEANUP__ = function cleanupBoxSizes() {
       observer.disconnect();
       window.clearInterval(interval);
+      document.removeEventListener("pointerdown", onUserAction, true);
+      document.removeEventListener("keydown", onUserAction, true);
       window.clearTimeout(pendingTimer);
       window.clearTimeout(retryTimer);
       document.documentElement.removeAttribute("data-boxsizes-page");

@@ -2,6 +2,7 @@ import { namesMatch } from "./boxes.js";
 
 export const CMD_ATTR = "data-boxsizes-cmd";
 export const RES_ATTR = "data-boxsizes-res";
+export const MENU_SELECTOR = '[role="listbox"], [role="menu"], #dropdown-wrapper-container, .dropdown-menu-top-level-wrapper';
 
 const SIZE_RE = /^(size(\s*\((in|inches|cm|centimeters)\))?|dimensions)$/i;
 const LETTER = {
@@ -320,11 +321,23 @@ export function findSizeInputs(doc) {
   return { L: null, W: null, H: null, how: "" };
 }
 
+// The +/- arrows on ShipStation's number fields sit closer to the word
+// "Package" than the package dropdown does. They must never count as the
+// package control: clicking one changes the length.
+function isNumberArrow(el) {
+  const testid = (el.getAttribute("data-testid") || "").toLowerCase();
+  if (testid.includes("number-arrow")) return true;
+  const aria = (el.getAttribute("aria-label") || "").trim().toLowerCase();
+  return aria === "increase" || aria === "decrease";
+}
+
 function isPackageControl(el) {
   if (!el || el.nodeType !== 1 || isHidden(el)) return false;
   if (el.id === "boxsizes-root" || el.closest?.("#boxsizes-root")) return false;
+  if (isNumberArrow(el)) return false;
   const tag = el.tagName;
   if (tag === "SELECT") return true;
+  if (tag === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "number") return false;
   if (tag === "INPUT" || tag === "TEXTAREA") return isEditableField(el);
   const role = (el.getAttribute("role") || "").toLowerCase();
   if (role === "combobox") return true;
@@ -369,9 +382,24 @@ function controlForLabel(label) {
   return best;
 }
 
+// ShipStation wraps the package dropdown in <div aria-label="Package">.
+// Use that first; only fall back to guessing by distance when it is missing.
+function packageByAria(doc, sizeSet) {
+  for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+    if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+    if (isPackageControl(holder) && !sizeSet.has(holder)) return holder;
+    const inner = deepQueryAll(holder, 'select, [role="combobox"], button')
+      .find((el) => isPackageControl(el) && !sizeSet.has(el));
+    if (inner) return inner;
+  }
+  return null;
+}
+
 export function findPackageControl(doc) {
   const size = findSizeInputs(doc);
   const sizeSet = new Set([size.L, size.W, size.H].filter(Boolean));
+  const byAria = packageByAria(doc, sizeSet);
+  if (byAria) return byAria;
   const labels = findTextElements(doc, /^package$/i);
   let best = null;
   let bestScore = Infinity;
@@ -517,17 +545,67 @@ function textLines(el) {
   return lines.length ? lines : [raw.replace(/\s+/g, " ").trim()];
 }
 
+function ownText(el) {
+  let text = "";
+  for (const child of el.childNodes) {
+    if (child.nodeType === 3) text += child.nodeValue;
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function exactName(el, name) {
+  const own = ownText(el);
+  if (namesMatch(own, name)) return true;
+  if (el.childElementCount > 2) return false;
+  const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+  return text.length > 0 && text.length <= 48 && namesMatch(text, name);
+}
+
 function findOption(doc, name, control) {
-  const nodes = deepQueryAll(doc, '[role="option"], [role="listbox"] li, [role="menu"] [role="menuitem"]');
-  return nodes.find((el) => {
+  const roleNodes = deepQueryAll(doc, '[role="option"], [role="listbox"] li, [role="menu"] [role="menuitem"]');
+  const roleHit = roleNodes.find((el) => {
     if (el === control || isHidden(el)) return false;
     return textLines(el).some((line) => namesMatch(line, name));
-  }) || null;
+  });
+  if (roleHit) return roleHit;
+
+  // ShipStation opens the package list in a portal at the end of the page.
+  const menus = deepQueryAll(doc, MENU_SELECTOR).filter((el) => !isHidden(el));
+  for (const menu of menus) {
+    const hit = deepQueryAll(menu, "button, li, a, div, span").find((el) => {
+      if (el === control || isHidden(el) || !exactName(el, name)) return false;
+      return !Array.from(el.children).some((child) => exactName(child, name));
+    });
+    if (hit) return hit.closest("button, li, a, [role='option']") || hit;
+  }
+
+  const controlRect = control.getBoundingClientRect();
+  let best = null;
+  let bestScore = Infinity;
+  for (const el of deepQueryAll(doc, "li, button, div, span, a")) {
+    if (el === control || isHidden(el) || !exactName(el, name)) continue;
+    if (el.querySelector("*") && Array.from(el.children).some((child) => exactName(child, name))) continue;
+    const rect = el.getBoundingClientRect();
+    const near = Math.abs((rect.top || 0) - (controlRect.bottom || 0)) + Math.abs((rect.left || 0) - (controlRect.left || 0));
+    const score = near + el.childElementCount * 20;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+  return best;
 }
 
 function activate(el) {
   const view = viewOf(el);
-  el.dispatchEvent(new view.MouseEvent("mousedown", { bubbles: true, composed: true, cancelable: true }));
+  const opts = { bubbles: true, composed: true, cancelable: true, view };
+  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+  if (view.PointerEvent) {
+    el.dispatchEvent(new view.PointerEvent("pointerdown", opts));
+    el.dispatchEvent(new view.PointerEvent("pointerup", opts));
+  }
+  el.dispatchEvent(new view.MouseEvent("mousedown", opts));
+  el.dispatchEvent(new view.MouseEvent("mouseup", opts));
   if (typeof el.click === "function") el.click();
 }
 
@@ -578,8 +656,8 @@ export async function choosePackage(doc, name) {
   const option = findOption(doc, name, control);
   if (option) {
     activate(option);
-    await delay(80);
-    return true;
+    await delay(200);
+    return namesMatch(readPackageName(doc), name);
   }
   pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
   return false;
@@ -597,25 +675,51 @@ function sanitizeBox(box) {
 
 let applyGeneration = 0;
 
+// Reads the form back after a fill: does the package name and every size
+// field show what was asked for?
+export function checkApplied(doc, box) {
+  const packageName = readPackageName(doc);
+  const got = readDimensionValues(doc);
+  const packageOk = namesMatch(packageName, box.name);
+  const dimsOk = sameDim(got.L, box.l) && sameDim(got.W, box.w) && sameDim(got.H, box.h);
+  return { packageOk, dimsOk, packageName, got };
+}
+
+// Pick the package first (ShipStation then fills its own saved size), then
+// write the saved inches, then read everything back. A second pass covers
+// a field that ShipStation re-rendered after the first write.
 export async function applyBox(doc, box, { focus = true } = {}) {
   const safe = sanitizeBox(box);
-  if (!safe) return { packageSet: false, dimsSet: false };
+  if (!safe) return { packageSet: false, dimsSet: false, verified: false };
   const generation = ++applyGeneration;
-  const already = namesMatch(readPackageName(doc), safe.name);
-  let dimsSet = fillDimensions(doc, safe, { focus });
-  let packageSet = already;
-  if (!already) {
+  const stale = (packageSet, dimsSet) => ({ packageSet, dimsSet, verified: false, stale: true });
+
+  let packageSet = namesMatch(readPackageName(doc), safe.name);
+  if (!packageSet) {
     try {
       packageSet = await choosePackage(doc, safe.name);
     } catch (error) {
       packageSet = false;
     }
-    if (generation !== applyGeneration) return { packageSet, dimsSet };
-    if (packageSet) {
-      await delay(320);
-      if (generation !== applyGeneration) return { packageSet, dimsSet };
-      dimsSet = fillDimensions(doc, safe, { focus }) || dimsSet;
-    }
+    if (generation !== applyGeneration) return stale(packageSet, false);
+    await delay(320);
+    if (generation !== applyGeneration) return stale(packageSet, false);
   }
-  return { packageSet, dimsSet };
+
+  let dimsSet = false;
+  let check = null;
+  for (let pass = 0; pass < 2; pass += 1) {
+    dimsSet = fillDimensions(doc, safe, { focus }) || dimsSet;
+    await delay(pass === 0 ? 250 : 400);
+    if (generation !== applyGeneration) return stale(packageSet, dimsSet);
+    check = checkApplied(doc, safe);
+    if (check.dimsOk) break;
+  }
+  return {
+    packageSet: check.packageOk,
+    dimsSet,
+    verified: check.packageOk && check.dimsOk,
+    packageName: check.packageName,
+    got: check.got,
+  };
 }

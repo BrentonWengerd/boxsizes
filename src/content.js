@@ -1,4 +1,4 @@
-import { BOXES, boxByShortcut, formatSize, shortcutFromEvent } from "./boxes.js";
+import { BOXES, boxByName, boxByShortcut, formatSize, shortcutFromEvent } from "./boxes.js";
 import { hostAllowed } from "./sites.js";
 import { CMD_ATTR, RES_ATTR, applyBox, inspectForm } from "./fill.js";
 import { WIDGET_CSS } from "./styles.js";
@@ -26,19 +26,20 @@ function mount() {
   host.id = "boxsizes-root";
   pin(host, "position", "fixed");
   pin(host, "z-index", "2147483646");
+  pin(host, "inset", "0");
   pin(host, "margin", "0");
   pin(host, "padding", "0");
   pin(host, "border", "0");
   pin(host, "background", "transparent");
-  pin(host, "width", "max-content");
-  pin(host, "height", "max-content");
-  pin(host, "max-width", "380px");
+  pin(host, "width", "auto");
+  pin(host, "height", "auto");
+  pin(host, "max-width", "none");
   pin(host, "color", "#241c14");
   pin(host, "font-family", '"Avenir Next", "Segoe UI", sans-serif');
   pin(host, "font-size", "14px");
   pin(host, "line-height", "1.35");
   pin(host, "display", "block");
-  pin(host, "pointer-events", "auto");
+  pin(host, "pointer-events", "none");
   const shadow = host.attachShadow({ mode: "open" });
   const style = document.createElement("style");
   style.textContent = WIDGET_CSS;
@@ -55,7 +56,7 @@ function mount() {
   const title = el("div", "bs-title", "Box sizes");
   const autoButton = el("button", "bs-auto", "Auto");
   autoButton.type = "button";
-  autoButton.title = "When the package name matches a saved box, fill its saved size.";
+  autoButton.title = "When you pick a saved box in ShipStation's Package list, fill its saved size.";
   const hideButton = el("button", "bs-hide", "Hide");
   hideButton.type = "button";
   header.append(title, autoButton, hideButton);
@@ -65,12 +66,11 @@ function mount() {
   search.setAttribute("aria-label", "Search boxes");
   const status = el("p", "bs-status", "Looking for the package fields…");
   const list = el("div", "bs-list");
-  const foot = el("p", "bs-foot", "Drag the header to move. Shortcuts use the Control key.");
+  const foot = el("p", "bs-foot", "Shortcuts use the Control key.");
   panel.append(header, search, status, list, foot);
   const toast = el("div", "bs-toast");
   toast.hidden = true;
   toast.setAttribute("role", "status");
-  launcher.hidden = true;
   wrap.append(launcher, panel, toast);
   shadow.append(style, wrap);
   document.documentElement.appendChild(host);
@@ -78,26 +78,46 @@ function mount() {
   let open = true;
   let autoFill = true;
   let left = 16;
-  let top = 64;
+  let top = 72;
+  let fittedWidth = 0;
+  let fittedToColumn = false;
+  let fitTries = 0;
+  let seenPath = location.pathname;
   let activeName = "";
   let applying = false;
   let toastTimer = 0;
   let seq = 0;
   const pending = new Map();
 
-  function place(nextLeft, nextTop) {
+  function place(nextLeft, nextTop, nextWidth) {
     const pos = clampPos(nextLeft, nextTop);
     left = pos.left;
-    top = pos.top;
-    pin(host, "left", `${left}px`);
-    pin(host, "top", `${top}px`);
-    panel.style.maxHeight = `${Math.max(220, window.innerHeight - top - 12)}px`;
+    top = Math.max(68, pos.top);
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+    if (nextWidth) panel.style.width = `${nextWidth}px`;
+    panel.style.maxHeight = `${Math.max(240, window.innerHeight - top - 12)}px`;
+  }
+
+  function dock() {
+    if (!open) return;
+    const edgeLeft = 12;
+    const columnLeft = findShipmentColumnLeft();
+    if (columnLeft && columnLeft - edgeLeft > 320) {
+      fittedWidth = Math.round(columnLeft - edgeLeft - 8);
+      fittedToColumn = true;
+    } else if (!fittedWidth) {
+      const sidebar = findTextRect(/^show sidebar$/i, true);
+      fittedWidth = sidebar && sidebar.left > 480 ? Math.round(sidebar.left - edgeLeft - 8) : 560;
+    }
+    place(edgeLeft, 68, fittedWidth);
   }
 
   function setOpen(next) {
     open = next;
     panel.hidden = !open;
-    launcher.hidden = open;
+    launcher.setAttribute("aria-pressed", next ? "true" : "false");
+    dock();
     storageSet({ open });
   }
 
@@ -105,7 +125,7 @@ function mount() {
     autoFill = next;
     autoButton.setAttribute("aria-pressed", next ? "true" : "false");
     autoButton.title = next
-      ? "Auto-fill is on. A matching package name fills its saved size."
+      ? "Auto-fill is on. Picking a saved box in ShipStation's Package list fills its saved size. Opening an order never changes it."
       : "Auto-fill is off. Click a card or use a Control shortcut.";
     send({ type: "config", autoFill });
     storageSet({ autoFill });
@@ -114,10 +134,12 @@ function mount() {
   function showToast(message) {
     toast.textContent = message;
     toast.hidden = false;
+    const warn = message.startsWith("⚠");
+    toast.classList.toggle("bs-toast-warn", warn);
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       toast.hidden = true;
-    }, 2800);
+    }, warn ? 9000 : 2800);
   }
 
   function render(query) {
@@ -165,6 +187,11 @@ function mount() {
     const pageReady = document.documentElement.hasAttribute("data-boxsizes-page");
     const form = inspectForm(document);
     dot.classList.toggle("ready", form.ready);
+    if (!applying) {
+      const current = form.packageName ? boxByName(form.packageName) : null;
+      const name = current ? current.name : "";
+      if (name !== activeName) markActive(name);
+    }
     let text = "Waiting for the shipment form.";
     if (!pageReady) {
       text = "Refresh this page so box sizes can fill the form.";
@@ -191,7 +218,7 @@ function mount() {
       const timer = window.setTimeout(() => {
         pending.delete(id);
         resolve(null);
-      }, 2200);
+      }, 5000);
       pending.set(id, (result) => {
         window.clearTimeout(timer);
         resolve(result);
@@ -251,25 +278,38 @@ function mount() {
   search.addEventListener("input", () => render(search.value));
   hideButton.addEventListener("click", () => setOpen(false));
   autoButton.addEventListener("click", () => setAuto(!autoFill));
-  bindDrag(launcher, { onClick: () => setOpen(true) });
-  bindDrag(header, {
-    ignore: (event) => Boolean(event.target.closest("button, input, a")),
-  });
+  launcher.addEventListener("click", () => setOpen(!open));
   keyListener = onKey;
-  resizeListener = () => place(left, top);
+  resizeListener = () => dock();
   document.addEventListener("keydown", keyListener, true);
   window.addEventListener("resize", resizeListener);
 
   render("");
-  place(left, top);
+  if (onOrdersPage()) setOpen(true);
+  dock();
+  window.requestAnimationFrame(() => {
+    if (host.isConnected) dock();
+  });
   updateStatus();
-  statusTimer = window.setInterval(updateStatus, 800);
+  statusTimer = window.setInterval(() => {
+    updateStatus();
+    if (location.pathname !== seenPath) {
+      seenPath = location.pathname;
+      fittedToColumn = false;
+      fitTries = 0;
+      if (onOrdersPage()) setOpen(true);
+    }
+    if (open && !fittedToColumn && fitTries < 40) {
+      fitTries += 1;
+      dock();
+    }
+  }, 400);
 
-  storageGet({ open: true, autoFill: true, left: 16, top: 64 }).then((data) => {
+  storageGet({ autoFill: true }).then((data) => {
     if (!host.isConnected) return;
-    place(Number(data.left) || 16, Number(data.top) || 64);
-    setOpen(data.open !== false);
     setAuto(data.autoFill !== false);
+    if (onOrdersPage()) setOpen(true);
+    dock();
     updateStatus();
   });
 
@@ -288,39 +328,18 @@ function mount() {
     onApply(box);
   }
 
-  function bindDrag(handle, { onClick, ignore } = {}) {
-    handle.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      if (ignore && ignore(event)) return;
-      event.preventDefault();
-      const startX = event.clientX;
-      const startY = event.clientY;
-      const originLeft = left;
-      const originTop = top;
-      let moved = false;
-      function move(ev) {
-        const dx = ev.clientX - startX;
-        const dy = ev.clientY - startY;
-        if (!moved && Math.hypot(dx, dy) < 4) return;
-        moved = true;
-        place(originLeft + dx, originTop + dy);
-      }
-      function up() {
-        handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", up);
-        if (moved) storageSet({ left, top });
-        else if (onClick) onClick();
-      }
-      handle.addEventListener("pointermove", move);
-      handle.addEventListener("pointerup", up);
-    });
-  }
 }
 
 function describe(box, result) {
   const size = formatSize(box);
   if (!result || (!result.dimsSet && !result.packageSet)) {
     return "Couldn't find the package size fields. Open an order, then try again.";
+  }
+  if (result.verified === false && !result.stale) {
+    const got = result.got || {};
+    const shown = [got.L, got.W, got.H].map((v) => (v === null || v === undefined ? "?" : v)).join(" × ");
+    const pkg = result.packageName || "not set";
+    return `⚠ Check this order: package is “${pkg}”, size is ${shown}. Expected ${box.name} at ${size}.`;
   }
   if (result.dimsSet && box.mismatch) return `Applied saved size ${size}`;
   if (result.dimsSet && result.packageSet) return `Applied ${box.name}`;
@@ -347,6 +366,94 @@ function el(tag, className, text) {
 
 function pin(node, prop, value) {
   node.style.setProperty(prop, value, "important");
+}
+
+function onOrdersPage() {
+  return /\/orders(\/|$)/.test(location.pathname);
+}
+
+function ownText(node) {
+  let text = "";
+  for (const child of node.childNodes) {
+    if (child.nodeType === 3) text += child.nodeValue;
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function findShipmentColumnLeft() {
+  const labels = [];
+  collectShipmentLabels(document.body, labels);
+  if (!labels.length) return null;
+  labels.sort((a, b) => b.rect.left - a.rect.left || a.rect.top - b.rect.top);
+  return columnEdge(labels[0].node, labels[0].rect);
+}
+
+function collectShipmentLabels(root, labels) {
+  if (!root || !root.querySelectorAll) return;
+  const nodes = root.querySelectorAll("h1, h2, h3, h4, h5, label, span, div, p, button, a");
+  for (const node of nodes) {
+    if (node.id === "boxsizes-root") continue;
+    const text = compactLabel(node);
+    if (!/^configure\s+shipment$/i.test(text)) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 40 || rect.width > 460 || rect.height < 8 || rect.height > 72) continue;
+    if (rect.bottom < 0 || rect.top > window.innerHeight * 0.6) continue;
+    if (rect.left < window.innerWidth * 0.34) continue;
+    labels.push({ node, rect });
+  }
+  const hosts = root.querySelectorAll ? root.querySelectorAll("*") : [];
+  for (const node of hosts) {
+    if (node.id === "boxsizes-root") continue;
+    if (node.shadowRoot) collectShipmentLabels(node.shadowRoot, labels);
+  }
+}
+
+function compactLabel(node) {
+  const own = ownText(node);
+  if (/^configure\s+shipment$/i.test(own)) return own;
+  if (node.childElementCount > 8) return "";
+  const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+  if (text.length > 32) return "";
+  return text;
+}
+
+function columnEdge(node, labelRect) {
+  let edge = labelRect.left;
+  let current = node;
+  for (let i = 0; i < 10; i += 1) {
+    const parent = parentOf(current);
+    if (!parent || parent === document.body || parent === document.documentElement) break;
+    const rect = parent.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) break;
+    if (rect.left < window.innerWidth * 0.28) break;
+    if (rect.left < edge - 72) break;
+    if (rect.width > window.innerWidth * 0.62) break;
+    if (rect.left > labelRect.left + 8) break;
+    edge = Math.min(edge, rect.left);
+    current = parent;
+  }
+  return edge;
+}
+
+function parentOf(node) {
+  if (node.parentElement) return node.parentElement;
+  const root = node.getRootNode ? node.getRootNode() : null;
+  return root && root.host ? root.host : null;
+}
+
+function findTextRect(pattern, preferRight) {
+  if (!document.body) return null;
+  const nodes = document.body.querySelectorAll("h1, h2, h3, h4, label, span, div, p, button, a");
+  let best = null;
+  for (const node of nodes) {
+    const own = ownText(node);
+    const text = own || (node.childElementCount <= 2 ? (node.textContent || "").replace(/\s+/g, " ").trim() : "");
+    if (!pattern.test(text)) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8 || rect.bottom < 0 || rect.top > window.innerHeight) continue;
+    if (!best || (preferRight ? rect.left > best.left : rect.left < best.left)) best = rect;
+  }
+  return best;
 }
 
 function clampPos(x, y) {

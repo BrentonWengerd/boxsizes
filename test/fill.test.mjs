@@ -5,6 +5,7 @@ import { BOXES, boxByName, boxByShortcut, namesMatch, shortcutFromEvent } from "
 import {
   applyBox,
   choosePackage,
+  findPackageControl,
   dimensionsMatch,
   fillDimensions,
   findSizeInputs,
@@ -160,6 +161,52 @@ test("writes through the prototype setter and dispatches input", () => {
   assert.deepEqual(events, ["input", "change"]);
 });
 
+test("chooses a package row that is only plain text", async () => {
+  const document = doc(`
+    <div>
+      <span>Package</span>
+      <button id="pkg">Package</button>
+    </div>
+    <div id="menu">
+      <div id="a">10x7x5</div>
+      <div id="b">12x12x6</div>
+    </div>
+    <div>Size</div>
+    <input id="l" value="0"><span>L</span>
+    <input id="w" value="12"><span>W</span>
+    <input id="h" value="6"><span>H</span>
+  `);
+  document.getElementById("b").addEventListener("click", () => {
+    document.getElementById("pkg").textContent = "12x12x6";
+    document.getElementById("l").value = "12";
+    document.getElementById("w").value = "12";
+    document.getElementById("h").value = "6";
+  });
+  assert.equal(await choosePackage(document, "12x12x6"), true);
+  assert.equal(readPackageName(document), "12x12x6");
+  assert.equal(document.getElementById("l").value, "12");
+});
+
+test("reads size when the letter sits after each input", () => {
+  const document = doc(`
+    <div>
+      <span>Package</span>
+      <button>Package</button>
+    </div>
+    <div>Size</div>
+    <div>
+      <input id="l" value="0"><span>L</span>
+      <input id="w" value="12"><span>W</span>
+      <input id="h" value="6"><span>H</span>
+    </div>
+  `);
+  const size = findSizeInputs(document);
+  assert.equal(size.L.id, "l");
+  assert.equal(size.W.id, "w");
+  assert.equal(size.H.id, "h");
+  assert.equal(inspectForm(document).length, "0");
+});
+
 test("chooses a package option by its saved name", async () => {
   const document = doc(`
     <div>
@@ -178,4 +225,89 @@ test("chooses a package option by its saved name", async () => {
   assert.equal(await choosePackage(document, "10x7x5"), true);
   assert.equal(clicks, 1);
   assert.equal(readPackageName(document), "10x7x5");
+});
+
+// Mirrors ShipStation's sidebar: the package dropdown sits in
+// <div aria-label="Package">, the size fields are number inputs with +/-
+// arrow buttons, and the package list opens in a portal at the end of the page.
+function shipStationSidebar() {
+  const document = doc(`
+    <div>
+      <div><div>Package</div></div>
+      <div aria-label="Package"><button id="pkg" type="button"><div>10x7x5</div><div></div></button></div>
+      <div><div>Size</div></div>
+      <div>
+        <div><div><input id="l" aria-label="length input" type="number" value="10">
+          <div><button id="l-up" aria-label="Increase" data-testid="number-arrow-up"></button>
+          <button id="l-down" aria-label="Decrease" data-testid="number-arrow-down"></button></div></div>
+          <label id="length">L</label></div>
+        <div><div><input id="w" aria-label="width input" type="number" value="7">
+          <div><button aria-label="Increase" data-testid="number-arrow-up"></button>
+          <button aria-label="Decrease" data-testid="number-arrow-down"></button></div></div>
+          <label id="width">W</label></div>
+        <div><div><input id="h" aria-label="height input" type="number" value="5">
+          <div><button aria-label="Increase" data-testid="number-arrow-up"></button>
+          <button aria-label="Decrease" data-testid="number-arrow-down"></button></div></div>
+          <label id="height">H</label></div>
+      </div>
+    </div>
+    <div id="dropdown-wrapper-container"></div>
+  `);
+  const $ = (id) => document.getElementById(id);
+  let arrowClicks = 0;
+  for (const arrow of document.querySelectorAll('[data-testid^="number-arrow"]')) {
+    arrow.addEventListener("click", () => { arrowClicks += 1; });
+  }
+  // Opening the dropdown renders the custom package list into the portal.
+  $("pkg").addEventListener("click", () => {
+    $("dropdown-wrapper-container").innerHTML = `
+      <div class="dropdown-menu-top-level-wrapper"><div>
+        <div class="dropdown-menu-item-group"><div><div>My Custom Packages</div>
+          <button class="dropdown-menu-item">10x7x5</button>
+          <button class="dropdown-menu-item">12x12x6</button>
+          <button class="dropdown-menu-item">12x17x12</button>
+        </div></div></div></div>`;
+    for (const option of $("dropdown-wrapper-container").querySelectorAll("button")) {
+      option.addEventListener("click", () => {
+        const sizes = { "10x7x5": [10, 7, 5], "12x12x6": [12, 12, 6], "12x17x12": [22, 17, 12] };
+        const name = option.textContent.trim();
+        $("pkg").firstElementChild.textContent = name;
+        [$("l").value, $("w").value, $("h").value] = sizes[name].map(String);
+        $("dropdown-wrapper-container").innerHTML = "";
+      });
+    }
+  });
+  return { document, $, arrowClicks: () => arrowClicks };
+}
+
+test("ShipStation: the package control is the dropdown, never a number arrow", async () => {
+  const { document, $ } = shipStationSidebar();
+  assert.equal(findPackageControl(document).id, "pkg");
+  assert.equal(readPackageName(document), "10x7x5");
+  assert.equal(inspectForm(document).packageFound, true);
+});
+
+test("ShipStation: picking a box sets the package and all three sizes", async () => {
+  const { document, $, arrowClicks } = shipStationSidebar();
+  const result = await applyBox(document, boxByName("12x12x6"));
+  assert.equal(arrowClicks(), 0);
+  assert.equal(readPackageName(document), "12x12x6");
+  assert.deepEqual([$("l").value, $("w").value, $("h").value], ["12", "12", "6"]);
+  assert.equal(result.packageSet, true);
+  assert.equal(result.verified, true);
+});
+
+test("ShipStation: a box whose name differs still gets its saved inches", async () => {
+  const { document, $ } = shipStationSidebar();
+  const result = await applyBox(document, boxByName("12x17x12"));
+  assert.deepEqual([$("l").value, $("w").value, $("h").value], ["22", "17", "12"]);
+  assert.equal(result.verified, true);
+});
+
+test("ShipStation: reports a problem when the package cannot be picked", async () => {
+  const { document } = shipStationSidebar();
+  const result = await applyBox(document, boxByName("Earth Mat Box"));
+  assert.equal(result.packageSet, false);
+  assert.equal(result.verified, false);
+  assert.equal(result.packageName, "10x7x5");
 });
