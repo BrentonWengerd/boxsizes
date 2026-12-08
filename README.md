@@ -1,6 +1,6 @@
 # Box Sizes
 
-Fills ShipStation package dimensions from Berlin Seeds' saved box list. Chrome and Firefox are packaged separately.
+Fills ShipStation package dimensions from the saved box list. Chrome and Firefox are packaged separately.
 
 On [ship4.shipstation.com](https://ship4.shipstation.com/), a **Boxes** button opens cards for each saved box. Click a card, or press its Control shortcut, and the widget picks that box in ShipStation's Package list, fills length, width, and height with the saved size, then reads the form back. If the package or any size didn't stick, a red message says what the order shows so staff can fix it before printing.
 
@@ -36,7 +36,7 @@ That URL is:
 
 `https://raw.githubusercontent.com/BrentonWengerd/boxsizes/main/firefox/updates.json`
 
-The extension id is `boxsizes@berlinseeds.com`. Firefox checks `updates.json` about every 24 hours, and when someone chooses **Check for Updates** on `about:addons`. Each entry has the version, the release download URL, and the SHA-256 of the signed `.xpi`.
+Firefox checks `updates.json` about every 24 hours, and when someone chooses **Check for Updates** on `about:addons`. Each entry has the version, the release download URL, and the SHA-256 of the signed `.xpi`. The add-on id is the `id` in `firefox/manifest.json`.
 
 A push to `main` signs `firefox/` with Mozilla, uploads `boxsizes-<version>.xpi` to a release named `firefox-v<version>`, and commits the new hash into `updates.json`. Bump `version` in `firefox/manifest.json` before that push. Mozilla will not sign the same version twice.
 
