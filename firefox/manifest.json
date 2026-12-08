@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "Box Sizes",
+  "version": "1.0.10",
+  "description": "Fill ShipStation package dimensions from your saved box sizes.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "*://ship4.shipstation.com/*",
+    "*://*.shipstation.com/*"
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "boxsizes@berlinseeds.com",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      },
+      "update_url": "https://raw.githubusercontent.com/BrentonWengerd/boxsizes/main/firefox/updates.json"
+    }
+  },
+  "action": {
+    "default_title": "Box Sizes",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://ship4.shipstation.com/*",
+        "*://*.shipstation.com/*"
+      ],
+      "js": ["page-world.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://ship4.shipstation.com/*",
+        "*://*.shipstation.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

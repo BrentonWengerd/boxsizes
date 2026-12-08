@@ -6,7 +6,8 @@
  *
  * A *.shipstation.com host starts working after you reload the extension
  * and refresh the page. For a different domain, also add
- * "*://that.host/*" to matches and host_permissions in manifest.json.
+ * "*://that.host/*" to matches and host_permissions in
+ * chrome/manifest.json and firefox/manifest.json.
  */
 export const SITES = [
   "ship4.shipstation.com",

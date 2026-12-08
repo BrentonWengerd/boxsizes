@@ -57,6 +57,7 @@ export const WIDGET_CSS = `
     top: 68px;
     z-index: 1;
     width: 520px;
+    height: 640px;
     pointer-events: auto;
     background: #fbf7f1;
     border: 1px solid #e4d8c6;
@@ -71,9 +72,13 @@ export const WIDGET_CSS = `
     align-items: center;
     gap: 8px;
     padding: 12px 12px 8px;
-    cursor: default;
+    cursor: grab;
     user-select: none;
+    touch-action: none;
   }
+  .bs-header:active { cursor: grabbing; }
+  .bs-header button,
+  .bs-header input { cursor: pointer; touch-action: auto; }
   .bs-title {
     font-weight: 700;
     font-size: 18px;
@@ -110,6 +115,10 @@ export const WIDGET_CSS = `
   .bs-list {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    flex: 1;
+    min-height: 0;
     gap: 8px;
     overflow: auto;
     padding: 0 12px 12px;
@@ -188,6 +197,47 @@ export const WIDGET_CSS = `
     font-weight: 600;
   }
   .bs-foot { padding-bottom: 12px; }
+  .bs-resize {
+    position: absolute;
+    touch-action: none;
+    z-index: 3;
+  }
+  .bs-resize-x {
+    top: 0;
+    right: 0;
+    width: 14px;
+    height: 100%;
+    cursor: ew-resize;
+  }
+  .bs-resize-x::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    width: 4px;
+    height: 36px;
+    margin-top: -18px;
+    border-radius: 3px;
+    background: #c9bba8;
+  }
+  .bs-resize-y {
+    left: 0;
+    bottom: 0;
+    width: calc(100% - 14px);
+    height: 14px;
+    cursor: ns-resize;
+  }
+  .bs-resize-y::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 4px;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 3px;
+    background: #c9bba8;
+  }
   @media (prefers-reduced-motion: reduce) {
     .bs-panel { animation: none; }
   }

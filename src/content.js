@@ -66,8 +66,16 @@ function mount() {
   search.setAttribute("aria-label", "Search boxes");
   const status = el("p", "bs-status", "Looking for the package fields…");
   const list = el("div", "bs-list");
-  const foot = el("p", "bs-foot", "Shortcuts use the Control key.");
-  panel.append(header, search, status, list, foot);
+  const foot = el("p", "bs-foot", "Drag the header to move. Drag the right edge for width and the bottom edge for height.");
+  const resizeWidth = el("div", "bs-resize bs-resize-x");
+  resizeWidth.setAttribute("role", "separator");
+  resizeWidth.setAttribute("aria-orientation", "vertical");
+  resizeWidth.setAttribute("aria-label", "Drag to change the width");
+  const resizeHeight = el("div", "bs-resize bs-resize-y");
+  resizeHeight.setAttribute("role", "separator");
+  resizeHeight.setAttribute("aria-orientation", "horizontal");
+  resizeHeight.setAttribute("aria-label", "Drag to change the height");
+  panel.append(header, search, status, list, foot, resizeWidth, resizeHeight);
   const toast = el("div", "bs-toast");
   toast.hidden = true;
   toast.setAttribute("role", "status");
@@ -77,11 +85,15 @@ function mount() {
 
   let open = true;
   let autoFill = true;
-  let left = 16;
-  let top = 72;
+  let left = 12;
+  let top = 68;
+  let width = 520;
+  let height = 640;
   let fittedWidth = 0;
   let fittedToColumn = false;
   let fitTries = 0;
+  let userPlaced = false;
+  let storageReady = false;
   let seenPath = location.pathname;
   let activeName = "";
   let applying = false;
@@ -89,18 +101,21 @@ function mount() {
   let seq = 0;
   const pending = new Map();
 
-  function place(nextLeft, nextTop, nextWidth) {
-    const pos = clampPos(nextLeft, nextTop);
+  function place(nextLeft, nextTop, nextWidth, nextHeight) {
+    if (nextWidth) width = clampWidth(nextWidth);
+    const pos = clampPos(nextLeft, nextTop, width);
     left = pos.left;
-    top = Math.max(68, pos.top);
+    top = pos.top;
+    height = clampHeight(nextHeight || height, top);
     panel.style.left = `${left}px`;
     panel.style.top = `${top}px`;
-    if (nextWidth) panel.style.width = `${nextWidth}px`;
-    panel.style.maxHeight = `${Math.max(240, window.innerHeight - top - 12)}px`;
+    panel.style.width = `${width}px`;
+    panel.style.height = `${height}px`;
+    panel.style.maxHeight = `${height}px`;
   }
 
   function dock() {
-    if (!open) return;
+    if (!storageReady || !open || userPlaced) return;
     const edgeLeft = 12;
     const columnLeft = findShipmentColumnLeft();
     if (columnLeft && columnLeft - edgeLeft > 320) {
@@ -113,11 +128,18 @@ function mount() {
     place(edgeLeft, 68, fittedWidth);
   }
 
+  function rememberPlace() {
+    userPlaced = true;
+    fittedToColumn = true;
+    storageSet({ placed: true, left, top, width, height });
+  }
+
   function setOpen(next) {
     open = next;
     panel.hidden = !open;
     launcher.setAttribute("aria-pressed", next ? "true" : "false");
-    dock();
+    if (userPlaced) place(left, top, width);
+    else dock();
     storageSet({ open });
   }
 
@@ -279,8 +301,14 @@ function mount() {
   hideButton.addEventListener("click", () => setOpen(false));
   autoButton.addEventListener("click", () => setAuto(!autoFill));
   launcher.addEventListener("click", () => setOpen(!open));
+  bindMove(header);
+  bindResize(resizeWidth);
+  bindResizeHeight(resizeHeight);
   keyListener = onKey;
-  resizeListener = () => dock();
+  resizeListener = () => {
+    if (userPlaced) place(left, top, width);
+    else dock();
+  };
   document.addEventListener("keydown", keyListener, true);
   window.addEventListener("resize", resizeListener);
 
@@ -295,21 +323,29 @@ function mount() {
     updateStatus();
     if (location.pathname !== seenPath) {
       seenPath = location.pathname;
-      fittedToColumn = false;
-      fitTries = 0;
+      if (!userPlaced) {
+        fittedToColumn = false;
+        fitTries = 0;
+      }
       if (onOrdersPage()) setOpen(true);
     }
-    if (open && !fittedToColumn && fitTries < 40) {
+    if (open && !userPlaced && !fittedToColumn && fitTries < 40) {
       fitTries += 1;
       dock();
     }
   }, 400);
 
-  storageGet({ autoFill: true }).then((data) => {
+  storageGet({ autoFill: true, placed: false, left: 12, top: 68, width: 520, height: 640 }).then((data) => {
     if (!host.isConnected) return;
+    storageReady = true;
     setAuto(data.autoFill !== false);
+    if (data.placed && !userPlaced) {
+      userPlaced = true;
+      fittedToColumn = true;
+      place(Number(data.left) || 12, Number(data.top) || 68, Number(data.width) || 520, Number(data.height) || 640);
+    }
     if (onOrdersPage()) setOpen(true);
-    dock();
+    if (!userPlaced) dock();
     updateStatus();
   });
 
@@ -326,6 +362,79 @@ function mount() {
     event.preventDefault();
     event.stopPropagation();
     onApply(box);
+  }
+
+  function bindMove(handle) {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      if (event.target.closest("button, input, a, .bs-resize")) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const originLeft = left;
+      const originTop = top;
+      let moved = false;
+      function move(ev) {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        userPlaced = true;
+        place(originLeft + dx, originTop + dy, width, height);
+      }
+      function up() {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        if (moved) rememberPlace();
+      }
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+    });
+  }
+
+  function bindResize(handle) {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      handle.setPointerCapture(event.pointerId);
+      const startX = event.clientX;
+      const origin = width;
+      function move(ev) {
+        userPlaced = true;
+        place(left, top, origin + (ev.clientX - startX), height);
+      }
+      function up() {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        rememberPlace();
+      }
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+    });
+  }
+
+  function bindResizeHeight(handle) {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      handle.setPointerCapture(event.pointerId);
+      const startY = event.clientY;
+      const origin = height;
+      function move(ev) {
+        userPlaced = true;
+        place(left, top, width, origin + (ev.clientY - startY));
+      }
+      function up() {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        rememberPlace();
+      }
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+    });
   }
 
 }
@@ -456,9 +565,19 @@ function findTextRect(pattern, preferRight) {
   return best;
 }
 
-function clampPos(x, y) {
-  const maxLeft = Math.max(8, window.innerWidth - 72);
-  const maxTop = Math.max(8, window.innerHeight - 72);
+function clampWidth(next) {
+  const max = Math.max(280, window.innerWidth - 16);
+  return Math.min(max, Math.max(280, Math.round(next)));
+}
+
+function clampHeight(next, atTop) {
+  const max = Math.max(240, window.innerHeight - atTop - 8);
+  return Math.min(max, Math.max(240, Math.round(next)));
+}
+
+function clampPos(x, y, panelWidth) {
+  const maxLeft = Math.max(8, window.innerWidth - Math.min(panelWidth, window.innerWidth - 16) - 8);
+  const maxTop = Math.max(8, window.innerHeight - 80);
   return {
     left: Math.min(maxLeft, Math.max(8, x)),
     top: Math.min(maxTop, Math.max(8, y)),

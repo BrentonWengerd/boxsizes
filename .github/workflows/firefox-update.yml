@@ -1,0 +1,102 @@
+name: Publish extension packages
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "firefox/updates.json"
+      - "**/*.md"
+
+permissions:
+  contents: write
+
+jobs:
+  chrome:
+    name: Chrome zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:chrome
+      - name: Upload the zip to copy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p "require('./chrome/manifest.json').version")
+          if gh release view "chrome-v${version}" >/dev/null 2>&1; then
+            echo "chrome-v${version} already has the zip."
+            exit 0
+          fi
+          gh release create "chrome-v${version}" "dist/boxsizes-chrome-${version}.zip" \
+            --title "Chrome ${version}" \
+            --notes "Copy this zip. Unzip it and load that folder in Chrome."
+
+  firefox:
+    name: Firefox update
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Mozilla signing keys
+        id: gate
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Add AMO_JWT_ISSUER and AMO_JWT_SECRET. Firefox only installs an xpi that Mozilla has signed."
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Build Firefox
+        if: steps.gate.outputs.ready == 'true'
+        run: npm run build:firefox
+      - name: Skip a version that is already published
+        id: version
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          version=$(node -p "require('./firefox/manifest.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            const manifest = JSON.parse(readFileSync('firefox/manifest.json', 'utf8'));
+            const updates = JSON.parse(readFileSync('firefox/updates.json', 'utf8'));
+            const id = manifest.browser_specific_settings.gecko.id;
+            const list = updates.addons?.[id]?.updates || [];
+            if (list.some((item) => item.version === manifest.version)) process.exit(2);
+          " && echo "fresh=true" >> "$GITHUB_OUTPUT" || echo "fresh=false" >> "$GITHUB_OUTPUT"
+      - name: Sign with Mozilla
+        if: steps.gate.outputs.ready == 'true' && steps.version.outputs.fresh == 'true'
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: npx web-ext sign --channel unlisted --source-dir firefox --artifacts-dir web-ext-artifacts --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+      - name: Record the signed file
+        if: steps.gate.outputs.ready == 'true' && steps.version.outputs.fresh == 'true'
+        run: node scripts/record-firefox-update.mjs web-ext-artifacts/*.xpi
+      - name: Upload the signed xpi
+        if: steps.gate.outputs.ready == 'true' && steps.version.outputs.fresh == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          gh release create "firefox-v${version}" "dist/boxsizes-${version}.xpi" \
+            --title "Firefox ${version}" \
+            --notes "Signed Firefox build. Installed copies read firefox/updates.json and install this file."
+      - name: Publish updates.json
+        if: steps.gate.outputs.ready == 'true' && steps.version.outputs.fresh == 'true'
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          git add firefox/updates.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Record the Firefox ${version} update."
+          git push
