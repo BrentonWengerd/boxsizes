@@ -1,0 +1,35 @@
+body {
+  margin: 0;
+  width: 320px;
+  color: #241c14;
+  background: #fbf7f1;
+  font: 14px/1.4 "Avenir Next", "Segoe UI", sans-serif;
+}
+
+main { padding: 14px 16px 16px; }
+
+h1, h2, p { margin: 0; }
+
+h1 { font-size: 16px; }
+
+h2 {
+  margin-top: 14px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6e6256;
+}
+
+p { margin-top: 8px; }
+
+ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+}
+
+.note { color: #6e6256; font-size: 12px; }

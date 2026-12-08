@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "Box Sizes",
+  "version": "1.0.0",
+  "description": "Fill ShipStation package dimensions from your saved box sizes.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "*://ship4.shipstation.com/*",
+    "*://*.shipstation.com/*"
+  ],
+  "action": {
+    "default_title": "Box Sizes",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://ship4.shipstation.com/*",
+        "*://*.shipstation.com/*"
+      ],
+      "js": ["src/page-world.js"],
+      "type": "module",
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://ship4.shipstation.com/*",
+        "*://*.shipstation.com/*"
+      ],
+      "js": ["src/content.js"],
+      "type": "module",
+      "run_at": "document_idle"
+    }
+  ]
+}
