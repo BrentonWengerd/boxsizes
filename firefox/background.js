@@ -4,6 +4,7 @@
   var WINDOW_MESSAGE = "boxsizes:window";
   var APPLY_MESSAGE = "boxsizes:apply";
   var CONFIG_MESSAGE = "boxsizes:config";
+  var RELOAD_MESSAGE = "boxsizes:reload";
   var WIDGET_PAGE = "panel.html";
   var WIDGET_WIDTH = 520;
   var WIDGET_HEIGHT = 640;
@@ -58,7 +59,7 @@
       });
       return true;
     }
-    if (message.type === APPLY_MESSAGE || message.type === CONFIG_MESSAGE) {
+    if (message.type === APPLY_MESSAGE || message.type === CONFIG_MESSAGE || message.type === RELOAD_MESSAGE) {
       enqueue(() => forwardToShipStation(message)).then(sendResponse, (error) => {
         sendResponse({ ok: false, reason: error && error.message ? error.message : "failed" });
       });

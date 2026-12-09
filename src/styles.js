@@ -36,6 +36,7 @@ export const WIDGET_CSS = `
   .bs-launcher:focus-visible,
   .bs-hide:focus-visible,
   .bs-auto:focus-visible,
+  .bs-reload:focus-visible,
   .bs-gear:focus-visible,
   .bs-choice:focus-visible,
   .bs-card:focus-visible,
@@ -102,6 +103,28 @@ export const WIDGET_CSS = `
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
+  }
+  .bs-reload {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #d9cfc0;
+    background: #fffdf9;
+    color: #5c5146;
+    border-radius: 999px;
+    flex: none;
+  }
+  .bs-reload svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+  .bs-reload:hover {
+    border-color: #6200EE;
+    color: #6200EE;
   }
   .bs-auto[aria-pressed="true"] {
     background: #6200EE;
@@ -213,6 +236,14 @@ export const WIDGET_CSS = `
     padding: 0 12px 12px;
     overscroll-behavior: contain;
   }
+  .bs-group {
+    grid-column: 1 / -1;
+    margin: 4px 0 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #5c5146;
+  }
+  .bs-group:first-child { margin-top: 0; }
   .bs-card {
     display: flex;
     flex-direction: column;

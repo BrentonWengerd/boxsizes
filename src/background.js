@@ -1,6 +1,7 @@
 import {
   APPLY_MESSAGE,
   CONFIG_MESSAGE,
+  RELOAD_MESSAGE,
   WIDGET_PAGE,
   WINDOW_MESSAGE,
   isShipStationUrl,
@@ -30,7 +31,7 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     return true;
   }
-  if (message.type === APPLY_MESSAGE || message.type === CONFIG_MESSAGE) {
+  if (message.type === APPLY_MESSAGE || message.type === CONFIG_MESSAGE || message.type === RELOAD_MESSAGE) {
     enqueue(() => forwardToShipStation(message)).then(sendResponse, (error) => {
       sendResponse({ ok: false, reason: error && error.message ? error.message : "failed" });
     });

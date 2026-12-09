@@ -46,6 +46,16 @@
   // src/catalog.js
   var CATALOG_ATTR = "data-boxsizes-catalog";
   var CATALOG_EVENT = "boxsizes-catalog";
+  var CATALOG_SOURCE_ATTR = "data-boxsizes-catalog-source";
+  var SOURCE_NETWORK = "network";
+  var SOURCE_SCAN = "scan";
+  var PACKAGE_MENU = [
+    '[role="listbox"]',
+    '[role="menu"]',
+    "#dropdown-wrapper-container",
+    ".dropdown-menu-top-level-wrapper",
+    '[aria-label="package" i]'
+  ].join(", ");
   var SKIP_WALK = /* @__PURE__ */ new Set([
     "shipto",
     "billto",
@@ -386,7 +396,40 @@
       if (changed) domPresets = next;
       return { changed, catalog: current() };
     }
-    return { notePayload, noteDomPresets, catalog: current };
+    function noteDomPackages(rows) {
+      const incoming = dedupePackages(rows);
+      if (incoming.length < 2) return { changed: false, catalog: current() };
+      let next;
+      if (incoming.length >= packageTypes.length) next = incoming;
+      else {
+        next = packageTypes.slice();
+        for (const item of incoming) next = upsertPackage(next, item);
+      }
+      const changed = !sameList(next, packageTypes);
+      if (changed) packageTypes = next;
+      return { changed, catalog: current() };
+    }
+    function noteIfRicher(found) {
+      let changed = false;
+      const packages = found && found.packages;
+      const presetRows = found && found.presets;
+      if (packages && packages.length >= 2 && packages.length >= packageTypes.length) {
+        const next = dedupePackages(packages);
+        if (!sameList(next, packageTypes)) {
+          packageTypes = next;
+          changed = true;
+        }
+      }
+      if (presetRows && presetRows.length) {
+        const next = mergePresets(presets, presetRows);
+        if (!sameList(next, presets)) {
+          presets = next;
+          changed = true;
+        }
+      }
+      return { changed, catalog: current() };
+    }
+    return { notePayload, noteDomPresets, noteDomPackages, noteIfRicher, catalog: current };
   }
   function cellText(el) {
     return String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
@@ -399,6 +442,201 @@
     });
     if (direct.length) return direct;
     return [...row.querySelectorAll("td, [role='cell'], [role='gridcell']")];
+  }
+  var DIM_RE = /^(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)(?:\s*(?:in|inch|inches|"))?\s*$/i;
+  function isSizeLine(line) {
+    return DIM_RE.test(line) && /[×✕]|\s/.test(line);
+  }
+  function elementText(el) {
+    if (!el) return "";
+    const lines = [];
+    const walk2 = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const text = String(node.nodeValue || "").replace(/\s+/g, " ").trim();
+        if (text) lines.push(text);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      for (const child of node.childNodes) walk2(child);
+    };
+    walk2(el);
+    if (lines.length) return lines.join("\n");
+    return String(el.textContent || "");
+  }
+  function cardFromText(text) {
+    const lines = String(text || "").split(/\n+/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
+    if (!lines.length || lines.length > 6) return null;
+    if (lines.length === 1) {
+      const inline = lines[0].match(/^(.*?)(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)(?:\s*(?:in|inch|inches|"))?\s*$/i);
+      if (!inline) return null;
+      const sizePart = lines[0].slice(inline[1].length);
+      if (!/[×✕]|\s/.test(sizePart)) return null;
+      const name2 = inline[1].replace(/[\s·•|,–-]+$/g, "").trim();
+      if (!name2 || name2.length > 80 || /^package$/i.test(name2)) return null;
+      return { name: name2, l: Number(inline[2]), w: Number(inline[3]), h: Number(inline[4]) };
+    }
+    let dims = null;
+    const names = [];
+    for (const line of lines) {
+      if (isSizeLine(line)) {
+        if (dims) return null;
+        const match = line.match(DIM_RE);
+        dims = { l: Number(match[1]), w: Number(match[2]), h: Number(match[3]) };
+      } else if (!/^\d{1,2}$/.test(line)) {
+        names.push(line);
+      }
+    }
+    if (!dims || !names.length) return null;
+    const name = names.join(" ").replace(/\s+/g, " ").trim();
+    if (!name || name.length > 80 || /^package$/i.test(name)) return null;
+    return { name, l: dims.l, w: dims.w, h: dims.h };
+  }
+  function deepNodes(root, selector) {
+    const out = [];
+    const stack = [root];
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || typeof node.querySelectorAll !== "function") continue;
+      try {
+        out.push(...node.querySelectorAll(selector));
+      } catch (error) {
+        continue;
+      }
+      let all = [];
+      try {
+        all = [...node.querySelectorAll("*")];
+      } catch (error) {
+        all = [];
+      }
+      for (const el of all) {
+        if (el.id === "boxsizes-root") continue;
+        if (el.shadowRoot) stack.push(el.shadowRoot);
+      }
+    }
+    return out;
+  }
+  function cardsFrom(nodes) {
+    const matches = [];
+    for (const node of nodes) {
+      if (!node || node.closest && node.closest("#boxsizes-root")) continue;
+      if (node.id === "boxsizes-root") continue;
+      const card = cardFromText(elementText(node));
+      if (!card) continue;
+      matches.push({ el: node, card });
+    }
+    const leaves = matches.filter((item) => {
+      return !matches.some((other) => other.el !== item.el && item.el.contains && item.el.contains(other.el));
+    });
+    const found = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const item of leaves) {
+      const key = normalizeName(item.card.name);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      found.push(item.card);
+    }
+    return found;
+  }
+  function readPackageMenu(doc) {
+    if (!doc || typeof doc.querySelectorAll !== "function") return [];
+    const root = doc.body || doc;
+    const menus = deepNodes(root, PACKAGE_MENU);
+    const fromMenus = cardsFrom(menus.flatMap((menu) => {
+      if (menu.tagName === "SELECT") return [...menu.options || []];
+      return [...menu.querySelectorAll("button, [role='option'], [role='menuitem'], [role='gridcell'], li, div")];
+    }));
+    if (fromMenus.length >= 2) return fromMenus;
+    const loose = cardsFrom(deepNodes(root, "button, [role='option'], [role='menuitem'], [role='gridcell'], li"));
+    return loose.length >= 2 ? loose : fromMenus;
+  }
+  function safeCatalogGetUrl(url, pageHref) {
+    let page;
+    let parsed;
+    try {
+      page = new URL(String(pageHref || ""));
+      parsed = new URL(String(url || ""), page);
+    } catch (error) {
+      return "";
+    }
+    if (parsed.origin !== page.origin) return "";
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (parsed.username || parsed.password) return "";
+    return parsed.href;
+  }
+  function rememberCatalogGet(state, info) {
+    const current = state && typeof state === "object" ? { url: String(state.url || ""), score: Number(state.score) || 0 } : { url: "", score: 0 };
+    const method = String(info && info.method || "GET").toUpperCase();
+    if (method !== "GET") return current;
+    const safe = safeCatalogGetUrl(info && info.url, info && info.pageHref);
+    if (!safe) return current;
+    const packages = Number(info && info.packages) || 0;
+    const presets = Number(info && info.presets) || 0;
+    if (packages < 2 && presets < 2) return current;
+    const score = packages * 10 + presets;
+    if (score < current.score) return current;
+    return { url: safe, score };
+  }
+  function reactContainer(doc) {
+    if (!doc) return null;
+    const hosts = [doc.getElementById && doc.getElementById("root"), doc.getElementById && doc.getElementById("app"), doc.body].filter(Boolean);
+    for (const host of hosts) {
+      let keys = [];
+      try {
+        keys = Object.keys(host);
+      } catch (error) {
+        continue;
+      }
+      for (const key of keys) {
+        if (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("_reactRootContainer")) {
+          try {
+            return host[key];
+          } catch (error) {
+            return null;
+          }
+        }
+      }
+    }
+    return null;
+  }
+  function fiberProps(fiber, limit = 1500) {
+    const found = [];
+    const seen = /* @__PURE__ */ new Set();
+    const stack = [fiber];
+    let storeState = null;
+    while (stack.length && seen.size < limit) {
+      const node = stack.pop();
+      if (!node || typeof node !== "object" || seen.has(node)) continue;
+      seen.add(node);
+      try {
+        if (node.memoizedProps && typeof node.memoizedProps === "object") found.push(node.memoizedProps);
+        if (node.memoizedState && typeof node.memoizedState === "object") found.push(node.memoizedState);
+        const store = node.stateNode && node.stateNode.store;
+        if (!storeState && store && typeof store.getState === "function") storeState = store.getState();
+      } catch (error) {
+      }
+      if (node.child) stack.push(node.child);
+      if (node.sibling) stack.push(node.sibling);
+    }
+    if (storeState && typeof storeState === "object") found.push(storeState);
+    return found;
+  }
+  function memoryCandidates(win) {
+    const found = [];
+    if (!win || typeof win !== "object") return found;
+    for (const key of ["__NEXT_DATA__", "__PRELOADED_STATE__", "__INITIAL_STATE__", "__APOLLO_STATE__"]) {
+      try {
+        const value = win[key];
+        if (value && typeof value === "object") found.push(value);
+      } catch (error) {
+      }
+    }
+    try {
+      const fiber = reactContainer(win.document);
+      if (fiber) found.push(...fiberProps(fiber));
+    } catch (error) {
+    }
+    return found;
   }
   function readPresetRows(doc) {
     if (!doc || typeof doc.querySelectorAll !== "function") return [];
@@ -1516,72 +1754,137 @@
     let chain = Promise.resolve();
     let armUntil = 0;
     const catalogStore = createCatalogStore();
+    const xhrMeta = /* @__PURE__ */ new WeakMap();
     let unwatchNetwork = function unwatchIdle() {
     };
     let domTimer = 0;
     let domObserver = null;
-    function publishCatalog(catalog) {
+    let fetchImpl = null;
+    let seenGet = { url: "", score: 0 };
+    function publishCatalog(catalog, source) {
       setCatalog(catalog);
       const json = JSON.stringify(catalog);
+      const kind = source === SOURCE_SCAN ? SOURCE_SCAN : SOURCE_NETWORK;
+      try {
+        document.documentElement.setAttribute(CATALOG_SOURCE_ATTR, kind);
+      } catch (error) {
+      }
       if (document.documentElement.getAttribute(CATALOG_ATTR) !== json) {
         document.documentElement.setAttribute(CATALOG_ATTR, json);
       }
       try {
-        const event = new CustomEvent(CATALOG_EVENT, { detail: catalog });
-        document.dispatchEvent(event);
-        window.dispatchEvent(new CustomEvent(CATALOG_EVENT, { detail: catalog }));
+        const detail = { catalog, source: kind };
+        document.dispatchEvent(new CustomEvent(CATALOG_EVENT, { detail }));
+        window.dispatchEvent(new CustomEvent(CATALOG_EVENT, { detail }));
       } catch (error) {
       }
     }
-    function ingestData(data) {
+    function noteRequest(data, request) {
+      if (!request || String(request.method || "").toUpperCase() !== "GET") return;
+      let parts = null;
+      try {
+        parts = extractCatalogParts(data);
+      } catch (error) {
+        return;
+      }
+      seenGet = rememberCatalogGet(seenGet, {
+        url: request.url,
+        pageHref: location.href,
+        method: "GET",
+        packages: parts.packages.length,
+        presets: parts.presets.length
+      });
+    }
+    function ingestData(data, request) {
+      if (request) noteRequest(data, request);
       const result = catalogStore.notePayload(data);
       if (!result.changed) return;
       debug("catalog", result.catalog.length);
-      publishCatalog(result.catalog);
+      publishCatalog(result.catalog, SOURCE_NETWORK);
     }
-    function ingestText(text) {
+    function ingestText(text, request) {
       if (typeof text !== "string" || text.length > 25e5) return;
       const start = text.trimStart()[0];
       if (start !== "{" && start !== "[") return;
       try {
-        ingestData(JSON.parse(text));
+        ingestData(JSON.parse(text), request);
       } catch (error) {
       }
     }
-    function observeResponse(response) {
+    function observeResponse(response, request) {
       try {
         if (!response || typeof response.clone !== "function") return;
         const headers = response.headers;
         const type = headers && typeof headers.get === "function" ? headers.get("content-type") || "" : "";
         if (type && !/json|text\/plain|graphql/i.test(type)) return;
-        response.clone().text().then(ingestText).catch(() => {
+        let recorded = request;
+        try {
+          if (request && response.url) recorded = { url: response.url, method: "GET" };
+        } catch (error) {
+          recorded = request;
+        }
+        if (response.ok === false) recorded = null;
+        response.clone().text().then((text) => ingestText(text, recorded)).catch(() => {
         });
       } catch (error) {
       }
     }
+    function describeRequest(input, init) {
+      let url = "";
+      let method = "GET";
+      try {
+        if (typeof input === "string") url = input;
+        else if (input && typeof input === "object") {
+          if (typeof input.url === "string") url = input.url;
+          if (typeof input.method === "string") method = input.method;
+        }
+        if (init && typeof init.method === "string") method = init.method;
+      } catch (error) {
+        return { url: "", method: "GET" };
+      }
+      return { url, method: String(method || "GET").toUpperCase() };
+    }
     function onXhrLoad() {
+      const meta = xhrMeta.get(this);
+      const request = meta && meta.method === "GET" ? { url: meta.url, method: "GET" } : null;
       try {
         if (this.responseType === "json") {
-          if (this.response) ingestData(this.response);
+          if (this.response) ingestData(this.response, request);
           return;
         }
         if (this.responseType && this.responseType !== "text") return;
-        ingestText(this.responseText);
+        ingestText(this.responseText, request);
       } catch (error) {
       }
     }
     function watchNetwork() {
       const originalFetch = window.fetch;
+      fetchImpl = typeof originalFetch === "function" ? originalFetch : null;
       if (typeof originalFetch === "function") {
         window.fetch = function boxsizesFetch(input, init) {
+          const request = describeRequest(input, init);
           const pending = originalFetch.call(this, input, init);
-          Promise.resolve(pending).then(observeResponse).catch(() => {
+          const recorded = request.method === "GET" ? request : null;
+          Promise.resolve(pending).then((response) => observeResponse(response, recorded)).catch(() => {
           });
           return pending;
         };
       }
       const proto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+      const originalOpen = proto && proto.open;
       const originalSend = proto && proto.send;
+      if (proto && typeof originalOpen === "function") {
+        proto.open = function boxsizesOpen(method, url, ...args) {
+          try {
+            xhrMeta.set(this, {
+              method: String(method || "GET").toUpperCase(),
+              url: String(url || "")
+            });
+          } catch (error) {
+          }
+          return originalOpen.call(this, method, url, ...args);
+        };
+      }
       if (proto && typeof originalSend === "function") {
         proto.send = function boxsizesSend(...args) {
           this.addEventListener("load", onXhrLoad);
@@ -1590,6 +1893,7 @@
       }
       return function unwatch() {
         if (typeof originalFetch === "function") window.fetch = originalFetch;
+        if (proto && typeof originalOpen === "function") proto.open = originalOpen;
         if (proto && typeof originalSend === "function") proto.send = originalSend;
       };
     }
@@ -1601,9 +1905,60 @@
         return;
       }
       const result = catalogStore.noteDomPresets(rows);
-      if (!result.changed) return;
+      if (!result.changed || !result.catalog.length) return;
       debug("presets", rows.length);
-      publishCatalog(result.catalog);
+      publishCatalog(result.catalog, SOURCE_SCAN);
+    }
+    function ingestMenu() {
+      let cards = [];
+      try {
+        cards = readPackageMenu(document);
+      } catch (error) {
+        return;
+      }
+      const result = catalogStore.noteDomPackages(cards);
+      if (!result.changed || !result.catalog.length) return;
+      debug("menu", cards.length);
+      publishCatalog(result.catalog, SOURCE_SCAN);
+    }
+    function scanMemory() {
+      let roots = [];
+      try {
+        roots = memoryCandidates(window);
+      } catch (error) {
+        return;
+      }
+      if (!roots.length) return;
+      let parts = null;
+      try {
+        parts = extractCatalogParts(roots);
+      } catch (error) {
+        return;
+      }
+      const result = catalogStore.noteIfRicher(parts);
+      if (!result.changed || !result.catalog.length) return;
+      debug("memory", result.catalog.length);
+      publishCatalog(result.catalog, SOURCE_SCAN);
+    }
+    function readLivePage() {
+      readDomPresets();
+      ingestMenu();
+    }
+    async function refetchSeen() {
+      if (!seenGet.url || typeof fetchImpl !== "function") return;
+      try {
+        const response = await fetchImpl.call(window, seenGet.url, {
+          method: "GET",
+          credentials: "include"
+        });
+        observeResponse(response, { url: seenGet.url, method: "GET" });
+      } catch (error) {
+      }
+    }
+    async function refreshCatalog(options = {}) {
+      readLivePage();
+      scanMemory();
+      if (options.refetch) await refetchSeen();
     }
     function restoreCatalog() {
       try {
@@ -1656,6 +2011,10 @@
         auto = Boolean(data.autoFill);
         configured = true;
         debug("auto", auto);
+        return;
+      }
+      if (data.type === "reload") {
+        await refreshCatalog({ refetch: true });
         return;
       }
       if (data.type !== "apply") return;
@@ -1760,11 +2119,18 @@
     unwatchNetwork = watchNetwork();
     domObserver = new MutationObserver(() => {
       window.clearTimeout(domTimer);
-      domTimer = window.setTimeout(readDomPresets, 250);
+      domTimer = window.setTimeout(readLivePage, 250);
     });
     domObserver.observe(document.documentElement, { childList: true, subtree: true });
     restoreCatalog();
-    readDomPresets();
+    refreshCatalog({ refetch: false });
+    const rescan = () => refreshCatalog({ refetch: false });
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", rescan, { once: true });
+    }
+    if (document.readyState !== "complete") {
+      window.addEventListener("load", rescan, { once: true });
+    }
     const interval = window.setInterval(tick, 500);
     document.addEventListener("pointerdown", onUserAction, true);
     document.addEventListener("keydown", onUserAction, true);
@@ -1777,6 +2143,8 @@
       window.clearInterval(interval);
       document.removeEventListener("pointerdown", onUserAction, true);
       document.removeEventListener("keydown", onUserAction, true);
+      document.removeEventListener("DOMContentLoaded", rescan);
+      window.removeEventListener("load", rescan);
       window.clearTimeout(pendingTimer);
       window.clearTimeout(retryTimer);
       window.clearTimeout(domTimer);

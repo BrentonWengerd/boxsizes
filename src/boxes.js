@@ -1,7 +1,12 @@
 /**
  * Lookup helpers for the live catalog.
- * Names, inches, and hotkeys come from ShipStation. Nothing here is a saved list.
+ * Names, inches, and hotkeys come from ShipStation.
+ * The widget paints the last saved catalog until a newer payload arrives.
  */
+
+export const CATALOG_STORAGE_KEY = "boxCatalog";
+export const SIZED_GROUP = "With a size";
+export const UNSIZED_GROUP = "No size yet";
 
 let liveCatalog = [];
 
@@ -44,6 +49,47 @@ function cleanBox(box) {
 export function sanitizeCatalog(catalog) {
   if (!Array.isArray(catalog)) return [];
   return catalog.map(cleanBox).filter(Boolean);
+}
+
+export function hasSize(box) {
+  return Number(box && box.l) !== 0 || Number(box && box.w) !== 0 || Number(box && box.h) !== 0;
+}
+
+/** What the widget shows before any new payload has arrived. */
+export function visibleCatalog(saved, live) {
+  if (live === undefined || live === null) return sanitizeCatalog(saved);
+  return acceptCatalog(saved, live, "network");
+}
+
+/**
+ * A network payload replaces the list.
+ * A page scan replaces it only when it is at least as long, so a partial menu
+ * cannot drop boxes the widget already has.
+ */
+export function acceptCatalog(current, incoming, source) {
+  const now = sanitizeCatalog(current);
+  const next = sanitizeCatalog(incoming);
+  if (!next.length) return now;
+  if (source === "scan" && next.length < now.length) return now;
+  return next;
+}
+
+export function groupCatalog(catalog, query = "") {
+  const q = String(query || "").trim().toLowerCase();
+  const sized = [];
+  const unsized = [];
+  for (const box of sanitizeCatalog(catalog)) {
+    if (q) {
+      const blob = `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut || ""}`.toLowerCase();
+      if (!blob.includes(q)) continue;
+    }
+    if (hasSize(box)) sized.push(box);
+    else unsized.push(box);
+  }
+  const groups = [];
+  if (sized.length) groups.push({ title: SIZED_GROUP, boxes: sized });
+  if (unsized.length) groups.push({ title: UNSIZED_GROUP, boxes: unsized });
+  return groups;
 }
 
 export function setCatalog(catalog) {

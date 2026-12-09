@@ -1,9 +1,10 @@
-import { ariaShortcut, boxByShortcut, formatSize, sanitizeCatalog } from "./boxes.js";
+import { CATALOG_STORAGE_KEY, ariaShortcut, boxByShortcut, formatSize, groupCatalog, sanitizeCatalog } from "./boxes.js";
 import { describeFill } from "./report.js";
 import { WIDGET_CSS } from "./styles.js";
 import {
   APPLY_MESSAGE,
   CONFIG_MESSAGE,
+  RELOAD_MESSAGE,
   WINDOW_CHOICES,
   WINDOW_MESSAGE,
   choiceWindowAction,
@@ -16,7 +17,7 @@ const NO_ORDER = "Open a ShipStation order, then try again.";
 mount();
 
 function mount() {
-  document.title = "Box sizes";
+  document.title = "Berlin Seed Software (box-size.ext)";
   document.documentElement.style.height = "100%";
   document.body.style.margin = "0";
   document.body.style.height = "100%";
@@ -46,6 +47,11 @@ function mount() {
   const title = el("div", "bs-title", "Box sizes");
   const autoButton = el("button", "bs-auto", "Auto");
   autoButton.type = "button";
+  const reloadButton = el("button", "bs-reload");
+  reloadButton.type = "button";
+  reloadButton.setAttribute("aria-label", "Reload boxes");
+  reloadButton.title = "Reload boxes";
+  reloadButton.append(reloadIcon());
   const hideButton = el("button", "bs-hide", "Hide");
   hideButton.type = "button";
   const settings = el("div", "bs-settings");
@@ -72,7 +78,7 @@ function mount() {
     menu.append(button);
   }
   settings.append(gearButton, menu);
-  header.append(title, autoButton, hideButton, settings);
+  header.append(title, autoButton, reloadButton, hideButton, settings);
 
   const search = el("input", "bs-search");
   search.type = "search";
@@ -94,6 +100,7 @@ function mount() {
   let applying = false;
   let toastTimer = 0;
   let catalog = [];
+  let catalogReady = false;
 
   function markWindowMode() {
     for (const [mode, button] of choices) {
@@ -146,27 +153,25 @@ function mount() {
   }
 
   function useCatalog(next) {
-    const clean = sanitizeCatalog(next);
-    catalog = clean;
+    catalog = sanitizeCatalog(next);
     render(search.value);
   }
 
   function render(query) {
-    const q = query.trim().toLowerCase();
-    const shown = catalog.filter((box) => {
-      if (!q) return true;
-      return `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut || ""}`.toLowerCase().includes(q);
-    });
     list.replaceChildren();
     if (!catalog.length) {
-      list.append(el("p", "bs-empty", "Waiting for the shipment form."));
+      if (catalogReady) list.append(el("p", "bs-empty", "Waiting for the shipment form."));
       return;
     }
-    if (!shown.length) {
+    const groups = groupCatalog(catalog, query);
+    if (!groups.length) {
       list.append(el("p", "bs-empty", "No box matches that search."));
       return;
     }
-    for (const box of shown) list.append(card(box));
+    for (const group of groups) {
+      list.append(el("h3", "bs-group", group.title));
+      for (const box of group.boxes) list.append(card(box));
+    }
   }
 
   function card(box) {
@@ -221,6 +226,14 @@ function mount() {
   }
 
   search.addEventListener("input", () => render(search.value));
+  reloadButton.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+  });
+  reloadButton.addEventListener("click", () => {
+    send({ type: RELOAD_MESSAGE }).then((response) => {
+      if (!response || response.ok === false) showToast(NO_ORDER);
+    });
+  });
   hideButton.addEventListener("click", () => {
     send({ type: WINDOW_MESSAGE, action: "close" }).then(() => window.close());
   });
@@ -252,12 +265,14 @@ function mount() {
   setAuto(true, { notify: false });
   render("");
 
-  storageGet({ autoFill: true, windowMode: "popup", boxCatalog: [] }).then((data) => {
+  storageGet({ autoFill: true, windowMode: "popup", [CATALOG_STORAGE_KEY]: [] }).then((data) => {
     if (!host.isConnected) return;
     windowMode = normalizeWindowMode(data.windowMode);
     markWindowMode();
     setAuto(data.autoFill !== false, { notify: false });
-    if (Array.isArray(data.boxCatalog)) useCatalog(data.boxCatalog);
+    catalogReady = true;
+    if (Array.isArray(data[CATALOG_STORAGE_KEY])) useCatalog(data[CATALOG_STORAGE_KEY]);
+    else render(search.value);
   });
 
   if (ext.storage && ext.storage.onChanged) {
@@ -273,8 +288,9 @@ function mount() {
           markWindowMode();
         }
       }
-      if (changes.boxCatalog && Array.isArray(changes.boxCatalog.newValue)) {
-        useCatalog(changes.boxCatalog.newValue);
+      if (changes[CATALOG_STORAGE_KEY] && Array.isArray(changes[CATALOG_STORAGE_KEY].newValue)) {
+        catalogReady = true;
+        useCatalog(changes[CATALOG_STORAGE_KEY].newValue);
       }
     });
   }
@@ -329,6 +345,23 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+function reloadIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "2");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  path.setAttribute("d", "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5");
+  svg.append(path);
+  return svg;
 }
 
 function gearIcon() {

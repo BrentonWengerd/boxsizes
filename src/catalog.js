@@ -7,6 +7,17 @@ import { normalizeName } from "./boxes.js";
 
 export const CATALOG_ATTR = "data-boxsizes-catalog";
 export const CATALOG_EVENT = "boxsizes-catalog";
+export const CATALOG_SOURCE_ATTR = "data-boxsizes-catalog-source";
+export const SOURCE_NETWORK = "network";
+export const SOURCE_SCAN = "scan";
+
+const PACKAGE_MENU = [
+  '[role="listbox"]',
+  '[role="menu"]',
+  "#dropdown-wrapper-container",
+  ".dropdown-menu-top-level-wrapper",
+  '[aria-label="package" i]',
+].join(", ");
 
 const SKIP_WALK = new Set([
   "shipto",
@@ -376,7 +387,45 @@ export function createCatalogStore() {
     return { changed, catalog: current() };
   }
 
-  return { notePayload, noteDomPresets, catalog: current };
+  // A visible package menu can be a partial grid. Update rows it shows, and
+  // replace the list only when the menu is at least as long as what we have.
+  function noteDomPackages(rows) {
+    const incoming = dedupePackages(rows);
+    if (incoming.length < 2) return { changed: false, catalog: current() };
+    let next;
+    if (incoming.length >= packageTypes.length) next = incoming;
+    else {
+      next = packageTypes.slice();
+      for (const item of incoming) next = upsertPackage(next, item);
+    }
+    const changed = !sameList(next, packageTypes);
+    if (changed) packageTypes = next;
+    return { changed, catalog: current() };
+  }
+
+  // Memory already on the page is not a fresh response. Keep a longer list.
+  function noteIfRicher(found) {
+    let changed = false;
+    const packages = found && found.packages;
+    const presetRows = found && found.presets;
+    if (packages && packages.length >= 2 && packages.length >= packageTypes.length) {
+      const next = dedupePackages(packages);
+      if (!sameList(next, packageTypes)) {
+        packageTypes = next;
+        changed = true;
+      }
+    }
+    if (presetRows && presetRows.length) {
+      const next = mergePresets(presets, presetRows);
+      if (!sameList(next, presets)) {
+        presets = next;
+        changed = true;
+      }
+    }
+    return { changed, catalog: current() };
+  }
+
+  return { notePayload, noteDomPresets, noteDomPackages, noteIfRicher, catalog: current };
 }
 
 function cellText(el) {
@@ -391,6 +440,219 @@ function rowCells(row) {
   });
   if (direct.length) return direct;
   return [...row.querySelectorAll("td, [role='cell'], [role='gridcell']")];
+}
+
+const DIM_RE = /^(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)(?:\s*(?:in|inch|inches|"))?\s*$/i;
+
+function isSizeLine(line) {
+  return DIM_RE.test(line) && (/[×✕]|\s/.test(line));
+}
+
+function elementText(el) {
+  if (!el) return "";
+  const lines = [];
+  const walk = (node) => {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      const text = String(node.nodeValue || "").replace(/\s+/g, " ").trim();
+      if (text) lines.push(text);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    for (const child of node.childNodes) walk(child);
+  };
+  walk(el);
+  if (lines.length) return lines.join("\n");
+  return String(el.textContent || "");
+}
+
+export function cardFromText(text) {
+  const lines = String(text || "")
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (!lines.length || lines.length > 6) return null;
+  if (lines.length === 1) {
+    const inline = lines[0].match(/^(.*?)(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)\s*[×x✕]\s*(\d+(?:\.\d+)?)(?:\s*(?:in|inch|inches|"))?\s*$/i);
+    if (!inline) return null;
+    const sizePart = lines[0].slice(inline[1].length);
+    if (!/[×✕]|\s/.test(sizePart)) return null;
+    const name = inline[1].replace(/[\s·•|,–-]+$/g, "").trim();
+    if (!name || name.length > 80 || /^package$/i.test(name)) return null;
+    return { name, l: Number(inline[2]), w: Number(inline[3]), h: Number(inline[4]) };
+  }
+  let dims = null;
+  const names = [];
+  for (const line of lines) {
+    if (isSizeLine(line)) {
+      if (dims) return null;
+      const match = line.match(DIM_RE);
+      dims = { l: Number(match[1]), w: Number(match[2]), h: Number(match[3]) };
+    } else if (!/^\d{1,2}$/.test(line)) {
+      names.push(line);
+    }
+  }
+  if (!dims || !names.length) return null;
+  const name = names.join(" ").replace(/\s+/g, " ").trim();
+  if (!name || name.length > 80 || /^package$/i.test(name)) return null;
+  return { name, l: dims.l, w: dims.w, h: dims.h };
+}
+
+function deepNodes(root, selector) {
+  const out = [];
+  const stack = [root];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node.querySelectorAll !== "function") continue;
+    try {
+      out.push(...node.querySelectorAll(selector));
+    } catch (error) {
+      continue;
+    }
+    let all = [];
+    try {
+      all = [...node.querySelectorAll("*")];
+    } catch (error) {
+      all = [];
+    }
+    for (const el of all) {
+      if (el.id === "boxsizes-root") continue;
+      if (el.shadowRoot) stack.push(el.shadowRoot);
+    }
+  }
+  return out;
+}
+
+function cardsFrom(nodes) {
+  const matches = [];
+  for (const node of nodes) {
+    if (!node || (node.closest && node.closest("#boxsizes-root"))) continue;
+    if (node.id === "boxsizes-root") continue;
+    const card = cardFromText(elementText(node));
+    if (!card) continue;
+    matches.push({ el: node, card });
+  }
+  const leaves = matches.filter((item) => {
+    return !matches.some((other) => other.el !== item.el && item.el.contains && item.el.contains(other.el));
+  });
+  const found = [];
+  const seen = new Set();
+  for (const item of leaves) {
+    const key = normalizeName(item.card.name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    found.push(item.card);
+  }
+  return found;
+}
+
+export function readPackageMenu(doc) {
+  if (!doc || typeof doc.querySelectorAll !== "function") return [];
+  const root = doc.body || doc;
+  const menus = deepNodes(root, PACKAGE_MENU);
+  const fromMenus = cardsFrom(menus.flatMap((menu) => {
+    if (menu.tagName === "SELECT") return [...(menu.options || [])];
+    return [...menu.querySelectorAll("button, [role='option'], [role='menuitem'], [role='gridcell'], li, div")];
+  }));
+  if (fromMenus.length >= 2) return fromMenus;
+  const loose = cardsFrom(deepNodes(root, "button, [role='option'], [role='menuitem'], [role='gridcell'], li"));
+  return loose.length >= 2 ? loose : fromMenus;
+}
+
+export function safeCatalogGetUrl(url, pageHref) {
+  let page;
+  let parsed;
+  try {
+    page = new URL(String(pageHref || ""));
+    parsed = new URL(String(url || ""), page);
+  } catch (error) {
+    return "";
+  }
+  if (parsed.origin !== page.origin) return "";
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+  if (parsed.username || parsed.password) return "";
+  return parsed.href;
+}
+
+export function rememberCatalogGet(state, info) {
+  const current = state && typeof state === "object" ? { url: String(state.url || ""), score: Number(state.score) || 0 } : { url: "", score: 0 };
+  const method = String((info && info.method) || "GET").toUpperCase();
+  if (method !== "GET") return current;
+  const safe = safeCatalogGetUrl(info && info.url, info && info.pageHref);
+  if (!safe) return current;
+  const packages = Number(info && info.packages) || 0;
+  const presets = Number(info && info.presets) || 0;
+  if (packages < 2 && presets < 2) return current;
+  const score = packages * 10 + presets;
+  if (score < current.score) return current;
+  return { url: safe, score };
+}
+
+function reactContainer(doc) {
+  if (!doc) return null;
+  const hosts = [doc.getElementById && doc.getElementById("root"), doc.getElementById && doc.getElementById("app"), doc.body].filter(Boolean);
+  for (const host of hosts) {
+    let keys = [];
+    try {
+      keys = Object.keys(host);
+    } catch (error) {
+      continue;
+    }
+    for (const key of keys) {
+      if (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("_reactRootContainer")) {
+        try {
+          return host[key];
+        } catch (error) {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function fiberProps(fiber, limit = 1500) {
+  const found = [];
+  const seen = new Set();
+  const stack = [fiber];
+  let storeState = null;
+  while (stack.length && seen.size < limit) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object" || seen.has(node)) continue;
+    seen.add(node);
+    try {
+      if (node.memoizedProps && typeof node.memoizedProps === "object") found.push(node.memoizedProps);
+      if (node.memoizedState && typeof node.memoizedState === "object") found.push(node.memoizedState);
+      const store = node.stateNode && node.stateNode.store;
+      if (!storeState && store && typeof store.getState === "function") storeState = store.getState();
+    } catch (error) {
+      // A getter that throws is skipped.
+    }
+    if (node.child) stack.push(node.child);
+    if (node.sibling) stack.push(node.sibling);
+  }
+  if (storeState && typeof storeState === "object") found.push(storeState);
+  return found;
+}
+
+export function memoryCandidates(win) {
+  const found = [];
+  if (!win || typeof win !== "object") return found;
+  for (const key of ["__NEXT_DATA__", "__PRELOADED_STATE__", "__INITIAL_STATE__", "__APOLLO_STATE__"]) {
+    try {
+      const value = win[key];
+      if (value && typeof value === "object") found.push(value);
+    } catch (error) {
+      // A blocked global is skipped.
+    }
+  }
+  try {
+    const fiber = reactContainer(win.document);
+    if (fiber) found.push(...fiberProps(fiber));
+  } catch (error) {
+    // The page store is optional.
+  }
+  return found;
 }
 
 export function readPresetRows(doc) {

@@ -87,8 +87,8 @@ test("firefox keeps a scripts fallback and chrome stays on the service worker", 
   const firefox = JSON.parse(readFileSync(new URL("../firefox/manifest.json", import.meta.url), "utf8"));
   assert.equal(chrome.manifest_version, 3);
   assert.equal(firefox.manifest_version, 3);
-  assert.equal(chrome.version, "1.0.17");
-  assert.equal(firefox.version, "1.0.17");
+  assert.equal(chrome.version, "1.0.19");
+  assert.equal(firefox.version, "1.0.19");
   assert.ok(chrome.permissions.includes("storage"));
   assert.ok(chrome.permissions.includes("tabs"));
   assert.ok(firefox.permissions.includes("storage"));
@@ -165,10 +165,10 @@ test("the settings gear sits after Hide and applies the saved window choice", as
   const panel = shadow.querySelector(".bs-panel");
   const choices = [...menu.querySelectorAll(".bs-choice")];
 
-  assert.deepEqual(buttons.slice(0, 3), ["bs-auto", "bs-hide", "bs-gear"]);
+  assert.deepEqual(buttons.slice(0, 4), ["bs-auto", "bs-reload", "bs-hide", "bs-gear"]);
   assert.deepEqual(
     [...header.children].map((node) => node.className),
-    ["bs-title", "bs-auto", "bs-hide", "bs-settings"],
+    ["bs-title", "bs-auto", "bs-reload", "bs-hide", "bs-settings"],
   );
   assert.equal(header.querySelector(".bs-search"), null);
   assert.equal(shadow.querySelector(".bs-empty").textContent, "Waiting for the shipment form.");
@@ -186,6 +186,14 @@ test("the settings gear sits after Hide and applies the saved window choice", as
   assert.deepEqual(sent, []);
 
   const leftBefore = panel.style.left;
+  const reload = shadow.querySelector(".bs-reload");
+  assert.equal(reload.getAttribute("aria-label"), "Reload boxes");
+  assert.equal(reload.textContent.trim(), "");
+  reload.dispatchEvent(new w.MouseEvent("pointerdown", { bubbles: true, composed: true, button: 0, clientX: 30, clientY: 4 }));
+  assert.equal(panel.style.left, leftBefore);
+  reload.click();
+  assert.match(document.documentElement.getAttribute("data-boxsizes-cmd") || "", /"type":"reload"/);
+
   gear.dispatchEvent(new w.MouseEvent("pointerdown", { bubbles: true, composed: true, button: 0, clientX: 4, clientY: 4 }));
   gear.dispatchEvent(new w.MouseEvent("mouseover", { bubbles: true }));
   assert.equal(panel.style.left, leftBefore);

@@ -117,12 +117,11 @@ if [[ "${push_answer}" == "" || "${push_answer}" == "y" || "${push_answer}" == "
   GIT_AUTHOR_EMAIL='145613951+isaacmuliro@users.noreply.github.com' \
   GIT_COMMITTER_NAME='Isaac Muliro' \
   GIT_COMMITTER_EMAIL='145613951+isaacmuliro@users.noreply.github.com' \
-  git commit -m "$(cat <<EOF
+  git commit -F - <<EOF
 Record the Firefox ${firefox_version} update and put that source on main.
 
 GitHub's source download is this commit. The Chrome zip and Firefox xpi are already on the release.
 EOF
-)"
   git push origin HEAD
 else
   echo "Left the source and updates.json uncommitted. Firefox will not see ${firefox_version} until updates.json is on main, and a GitHub source download will not match this release."

@@ -5,6 +5,7 @@ export const WINDOW_MODE_POPUP = "popup";
 export const WINDOW_MESSAGE = "boxsizes:window";
 export const APPLY_MESSAGE = "boxsizes:apply";
 export const CONFIG_MESSAGE = "boxsizes:config";
+export const RELOAD_MESSAGE = "boxsizes:reload";
 
 export const WIDGET_PAGE = "panel.html";
 export const WIDGET_WIDTH = 520;

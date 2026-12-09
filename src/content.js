@@ -1,5 +1,15 @@
-import { ariaShortcut, boxByName, boxByShortcut, formatSize, sanitizeCatalog, setCatalog } from "./boxes.js";
-import { CATALOG_ATTR, CATALOG_EVENT } from "./catalog.js";
+import {
+  CATALOG_STORAGE_KEY,
+  acceptCatalog,
+  ariaShortcut,
+  boxByName,
+  boxByShortcut,
+  formatSize,
+  groupCatalog,
+  setCatalog,
+  visibleCatalog,
+} from "./boxes.js";
+import { CATALOG_ATTR, CATALOG_EVENT, CATALOG_SOURCE_ATTR, SOURCE_SCAN } from "./catalog.js";
 import { hostAllowed } from "./sites.js";
 import { CMD_ATTR, RES_ATTR, applyBox, inspectForm } from "./fill.js";
 import { describeFill, withService } from "./report.js";
@@ -7,6 +17,7 @@ import { WIDGET_CSS } from "./styles.js";
 import {
   APPLY_MESSAGE,
   CONFIG_MESSAGE,
+  RELOAD_MESSAGE,
   WINDOW_CHOICES,
   WINDOW_MESSAGE,
   WINDOW_MODE_POPUP,
@@ -90,6 +101,11 @@ function mount() {
   const autoButton = el("button", "bs-auto", "Auto");
   autoButton.type = "button";
   autoButton.title = "When you pick a package in ShipStation's Package list, fill its inches.";
+  const reloadButton = el("button", "bs-reload");
+  reloadButton.type = "button";
+  reloadButton.setAttribute("aria-label", "Reload boxes");
+  reloadButton.title = "Reload boxes";
+  reloadButton.append(reloadIcon());
   const hideButton = el("button", "bs-hide", "Hide");
   hideButton.type = "button";
   const settings = el("div", "bs-settings");
@@ -116,7 +132,7 @@ function mount() {
     menu.append(button);
   }
   settings.append(gearButton, menu);
-  header.append(title, autoButton, hideButton, settings);
+  header.append(title, autoButton, reloadButton, hideButton, settings);
   const search = el("input", "bs-search");
   search.type = "search";
   search.placeholder = "Search boxes";
@@ -161,24 +177,65 @@ function mount() {
   let seq = 0;
   let catalog = [];
   let catalogJson = "";
+  let persistedJson = "";
+  let catalogReady = false;
+  let storageLoaded = false;
+  let sawNetwork = false;
   const pending = new Map();
 
-  function useCatalog(next, { persist = false } = {}) {
-    const clean = sanitizeCatalog(next);
-    const json = JSON.stringify(clean);
-    if (json === catalogJson) return;
-    catalogJson = json;
-    catalog = clean;
-    setCatalog(catalog);
-    render(search.value);
-    if (persist && catalog.length) storageSet({ boxCatalog: catalog });
+  function commitCatalog(next, persist) {
+    const json = JSON.stringify(next);
+    if (json !== catalogJson) {
+      catalogJson = json;
+      catalog = next;
+      setCatalog(catalog);
+      render(search.value);
+    }
+    if (persist && catalog.length && json !== persistedJson) {
+      persistedJson = json;
+      storageSet({ [CATALOG_STORAGE_KEY]: catalog });
+    }
+  }
+
+  function useCatalog(next, { persist = false, source = "network" } = {}) {
+    if (source === "storage") {
+      catalogReady = true;
+      storageLoaded = true;
+      if (sawNetwork) return;
+      const saved = visibleCatalog(next, null);
+      if (catalog.length > saved.length) {
+        commitCatalog(catalog, true);
+        return;
+      }
+      if (catalog.length && catalog.length === saved.length) {
+        if (JSON.stringify(catalog) !== JSON.stringify(saved)) commitCatalog(catalog, true);
+        else persistedJson = JSON.stringify(saved);
+        return;
+      }
+      persistedJson = JSON.stringify(saved);
+      if (!saved.length) {
+        render(search.value);
+        return;
+      }
+      commitCatalog(saved, false);
+      return;
+    }
+    if (source !== SOURCE_SCAN) sawNetwork = true;
+    catalogReady = true;
+    const accepted = acceptCatalog(catalog, next, source === SOURCE_SCAN ? SOURCE_SCAN : "network");
+    const mayPersist = persist && (source !== SOURCE_SCAN || storageLoaded);
+    commitCatalog(accepted, mayPersist);
+  }
+
+  function catalogSource() {
+    return document.documentElement.getAttribute(CATALOG_SOURCE_ATTR) === SOURCE_SCAN ? SOURCE_SCAN : "network";
   }
 
   function readCatalogAttr() {
     const raw = document.documentElement.getAttribute(CATALOG_ATTR);
     if (!raw) return;
     try {
-      useCatalog(JSON.parse(raw), { persist: true });
+      useCatalog(JSON.parse(raw), { persist: true, source: catalogSource() });
     } catch (error) {
       // Ignore a partial attribute write.
     }
@@ -310,21 +367,20 @@ function mount() {
   }
 
   function render(query) {
-    const q = query.trim().toLowerCase();
-    const shown = catalog.filter((box) => {
-      if (!q) return true;
-      return `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut || ""}`.toLowerCase().includes(q);
-    });
     list.replaceChildren();
     if (!catalog.length) {
-      list.append(el("p", "bs-empty", "Waiting for the shipment form."));
+      if (catalogReady) list.append(el("p", "bs-empty", "Waiting for the shipment form."));
       return;
     }
-    if (!shown.length) {
+    const groups = groupCatalog(catalog, query);
+    if (!groups.length) {
       list.append(el("p", "bs-empty", "No box matches that search."));
       return;
     }
-    for (const box of shown) list.append(card(box));
+    for (const group of groups) {
+      list.append(el("h3", "bs-group", group.title));
+      for (const box of group.boxes) list.append(card(box));
+    }
   }
 
   function card(box) {
@@ -446,12 +502,25 @@ function mount() {
   });
   resultObserver.observe(document.documentElement, { attributes: true, attributeFilter: [RES_ATTR, CATALOG_ATTR] });
   document.addEventListener(CATALOG_EVENT, (event) => {
-    if (Array.isArray(event.detail)) useCatalog(event.detail, { persist: true });
+    const detail = event.detail;
+    if (Array.isArray(detail)) useCatalog(detail, { persist: true, source: "network" });
+    else if (detail && Array.isArray(detail.catalog)) {
+      useCatalog(detail.catalog, {
+        persist: true,
+        source: detail.source === SOURCE_SCAN ? SOURCE_SCAN : "network",
+      });
+    }
   });
   readCatalogAttr();
 
   search.addEventListener("input", () => render(search.value));
   hideButton.addEventListener("click", () => setOpen(false));
+  reloadButton.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+  });
+  reloadButton.addEventListener("click", () => {
+    send({ type: "reload" });
+  });
   autoButton.addEventListener("click", () => setAuto(!autoFill));
   launcher.addEventListener("click", () => {
     if (ownWindow()) {
@@ -519,9 +588,16 @@ function mount() {
     width: 520,
     height: 640,
     windowMode: "page",
+    [CATALOG_STORAGE_KEY]: [],
   }).then((data) => {
     if (!host.isConnected) return;
     storageReady = true;
+    if (Array.isArray(data[CATALOG_STORAGE_KEY])) {
+      useCatalog(data[CATALOG_STORAGE_KEY], { persist: false, source: "storage" });
+    } else {
+      catalogReady = true;
+      render(search.value);
+    }
     setAuto(data.autoFill !== false);
     if (!modeTouched) {
       windowMode = normalizeWindowMode(data.windowMode);
@@ -562,6 +638,11 @@ function mount() {
       sendResponse({ ok: true });
       return true;
     }
+    if (message.type === RELOAD_MESSAGE) {
+      send({ type: "reload" });
+      sendResponse({ ok: true });
+      return true;
+    }
   });
 
   listenStorage((changes, area) => {
@@ -579,8 +660,8 @@ function mount() {
     if (changes.autoFill && (changes.autoFill.newValue !== false) !== autoFill) {
       setAuto(changes.autoFill.newValue !== false);
     }
-    if (changes.boxCatalog && Array.isArray(changes.boxCatalog.newValue)) {
-      useCatalog(changes.boxCatalog.newValue, { persist: false });
+    if (changes[CATALOG_STORAGE_KEY] && Array.isArray(changes[CATALOG_STORAGE_KEY].newValue)) {
+      useCatalog(changes[CATALOG_STORAGE_KEY].newValue, { persist: false, source: "storage" });
     }
   });
 
@@ -695,6 +776,23 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+function reloadIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "2");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  path.setAttribute("d", "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5");
+  svg.append(path);
+  return svg;
 }
 
 function gearIcon() {
