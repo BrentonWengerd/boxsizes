@@ -41,6 +41,16 @@
               "strict_min_version": "128.0"
             }
           }
+        },
+        {
+          "version": "1.0.16",
+          "update_link": "https://github.com/BrentonWengerd/boxsizes/releases/download/firefox-v1.0.16/boxsizes-1.0.16.xpi",
+          "update_hash": "sha256:63594f8373874d833aa87b787a29f7705def918605c88ebc77c31c3a3d6faebc",
+          "applications": {
+            "gecko": {
+              "strict_min_version": "128.0"
+            }
+          }
         }
       ]
     }
