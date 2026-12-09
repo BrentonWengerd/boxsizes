@@ -88,11 +88,42 @@ echo "Chrome zip:  dist/boxsizes-chrome-${chrome_version}.zip"
 echo "Firefox xpi: dist/boxsizes-${firefox_version}.xpi"
 echo "updates.json now includes Firefox ${firefox_version}."
 echo "Firefox reads that file from main, so it has to be pushed."
-read -r -p "Commit and push firefox/updates.json to main? [Y/n] " push_answer
+echo
+echo "The Chrome zip and the Firefox xpi are already on the GitHub release."
+echo "This commit is what GitHub's source download will contain: the extension source that was just built, together with firefox/updates.json."
+read -r -p "Commit and push that source to main? [Y/n] " push_answer
 if [[ "${push_answer}" == "" || "${push_answer}" == "y" || "${push_answer}" == "Y" ]]; then
-  git add firefox/updates.json
-  git commit -m "Record the Firefox ${firefox_version} update."
+  source_paths=(
+    README.md
+    package.json
+    package-lock.json
+    s.mapper.md
+    assets
+    chrome
+    firefox
+    scripts
+    src
+    test
+  )
+  if [[ -d docs ]]; then
+    source_paths+=(docs)
+  fi
+  git add -- "${source_paths[@]}"
+  if git diff --cached --name-only | grep -E '(^|/)(dist|web-ext-artifacts)/|\.amo-upload-uuid|(^|/)\.env|(^|/)credentials'; then
+    echo "Refusing to commit build output or secrets."
+    exit 1
+  fi
+  GIT_AUTHOR_NAME='Isaac Muliro' \
+  GIT_AUTHOR_EMAIL='145613951+isaacmuliro@users.noreply.github.com' \
+  GIT_COMMITTER_NAME='Isaac Muliro' \
+  GIT_COMMITTER_EMAIL='145613951+isaacmuliro@users.noreply.github.com' \
+  git commit -m "$(cat <<EOF
+Record the Firefox ${firefox_version} update and put that source on main.
+
+GitHub's source download is this commit. The Chrome zip and Firefox xpi are already on the release.
+EOF
+)"
   git push origin HEAD
 else
-  echo "Left updates.json uncommitted. Firefox will not see ${firefox_version} until it is on main."
+  echo "Left the source and updates.json uncommitted. Firefox will not see ${firefox_version} until updates.json is on main, and a GitHub source download will not match this release."
 fi

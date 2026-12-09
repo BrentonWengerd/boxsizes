@@ -8,7 +8,7 @@
     "build:chrome": "node scripts/build.mjs chrome",
     "build:firefox": "node scripts/build.mjs firefox",
     "release": "bash scripts/release.sh",
-    "test": "node --test test/fill.test.mjs test/updates.test.mjs"
+    "test": "node --test test/fill.test.mjs test/catalog.test.mjs test/updates.test.mjs test/window-mode.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

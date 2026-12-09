@@ -18,7 +18,7 @@ export const WIDGET_CSS = `
     align-items: center;
     gap: 8px;
     border: 0;
-    background: #1f6a45;
+    background: #6200EE;
     color: #fff;
     border-radius: 999px;
     padding: 10px 16px 10px 12px;
@@ -29,12 +29,18 @@ export const WIDGET_CSS = `
     pointer-events: auto;
     box-shadow: 0 8px 22px rgba(36, 28, 20, 0.28);
   }
+  .bs-launcher:hover,
+  .bs-launcher:active {
+    background: #3700B3;
+  }
   .bs-launcher:focus-visible,
   .bs-hide:focus-visible,
   .bs-auto:focus-visible,
+  .bs-gear:focus-visible,
+  .bs-choice:focus-visible,
   .bs-card:focus-visible,
   .bs-search:focus-visible {
-    outline: 2px solid #1f6a45;
+    outline: 2px solid #6200EE;
     outline-offset: 2px;
   }
   .bs-mark {
@@ -42,7 +48,7 @@ export const WIDGET_CSS = `
     height: 18px;
     border-radius: 4px;
     background: #fbf7f1;
-    box-shadow: inset 0 0 0 2px #1f6a45, inset 0 -6px 0 #d7efe2;
+    box-shadow: inset 0 0 0 2px #6200EE, inset 0 -6px 0 #E4D4FB;
   }
   .bs-dot {
     width: 9px;
@@ -50,7 +56,7 @@ export const WIDGET_CSS = `
     border-radius: 99px;
     background: #f0c36a;
   }
-  .bs-dot.ready { background: #e9fff3; }
+  .bs-dot.ready { background: #ffffff; }
   .bs-panel {
     position: fixed;
     left: 12px;
@@ -71,12 +77,15 @@ export const WIDGET_CSS = `
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 12px 12px 8px;
+    padding: 12px 16px 8px;
     cursor: grab;
     user-select: none;
     touch-action: none;
+    position: relative;
+    z-index: 2;
   }
   .bs-header:active { cursor: grabbing; }
+  .bs-header button:active { cursor: pointer; }
   .bs-header button,
   .bs-header input { cursor: pointer; touch-action: auto; }
   .bs-title {
@@ -95,9 +104,89 @@ export const WIDGET_CSS = `
     cursor: pointer;
   }
   .bs-auto[aria-pressed="true"] {
-    background: #1f6a45;
-    border-color: #1f6a45;
+    background: #6200EE;
+    border-color: #6200EE;
     color: #fff;
+  }
+  .bs-auto[aria-pressed="true"]:hover,
+  .bs-auto[aria-pressed="true"]:active {
+    background: #3700B3;
+    border-color: #3700B3;
+  }
+  .bs-settings {
+    position: relative;
+    flex: none;
+  }
+  .bs-gear {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #d9cfc0;
+    background: #fffdf9;
+    color: #5c5146;
+    border-radius: 999px;
+  }
+  .bs-gear svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+  .bs-gear:hover {
+    border-color: #6200EE;
+    color: #6200EE;
+  }
+  .bs-gear[aria-expanded="true"] {
+    background: #6200EE;
+    border-color: #6200EE;
+    color: #fff;
+  }
+  .bs-gear[aria-expanded="true"]:hover,
+  .bs-gear[aria-expanded="true"]:active {
+    background: #3700B3;
+    border-color: #3700B3;
+  }
+  .bs-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 5;
+    min-width: 172px;
+    padding: 6px;
+    background: #fffdf9;
+    border: 1px solid #e4d8c6;
+    border-radius: 12px;
+    box-shadow: 0 12px 28px rgba(36, 28, 20, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .bs-choice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #241c14;
+    white-space: nowrap;
+  }
+  .bs-choice:hover { background: #f3eee6; }
+  .bs-choice[aria-checked="true"] {
+    background: #EDE7F6;
+    color: #6200EE;
+  }
+  .bs-choice[aria-checked="true"]::after {
+    content: "✓";
+    font-weight: 700;
   }
   .bs-search {
     margin: 0 12px 8px;
@@ -137,12 +226,18 @@ export const WIDGET_CSS = `
     background: #fffdf9;
     cursor: pointer;
   }
-  .bs-card:hover { border-color: #1f6a45; }
+  .bs-card:hover { border-color: #6200EE; }
   .bs-card.bs-on {
-    border-color: #1f6a45;
-    box-shadow: inset 0 0 0 1px #1f6a45;
+    border-color: #6200EE;
+    box-shadow: inset 0 0 0 1px #6200EE;
+    background: #f6f0fc;
   }
   .bs-card.bs-warn { background: #fbf1dc; border-color: #e4c48a; }
+  .bs-card.bs-on.bs-warn {
+    border-color: #6200EE;
+    box-shadow: inset 0 0 0 1px #6200EE;
+    background: #fbf1dc;
+  }
   .bs-card-top, .bs-name, .bs-dims, .bs-flag {
     display: flex;
     width: 100%;

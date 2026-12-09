@@ -1,4 +1,5 @@
 import { namesMatch } from "./boxes.js";
+import { UPS_ACCOUNT, serviceForBox } from "./ship-rules.js";
 
 export const CMD_ATTR = "data-boxsizes-cmd";
 export const RES_ATTR = "data-boxsizes-res";
@@ -215,6 +216,13 @@ function inputForLabel(label) {
     const inputs = editableInputs(parent).filter((input) => !label.contains(input));
     if (inputs.length === 1) return inputs[0];
   }
+  // ShipStation draws the box as the input, then the letter: [ 12 ] L
+  let prev = label.previousElementSibling;
+  for (let i = 0; i < 3 && prev; i += 1, prev = prev.previousElementSibling) {
+    if (isEditableField(prev) && !looksLikeWeight(prev)) return prev;
+    const inner = editableInputs(prev);
+    if (inner.length === 1 && !looksLikeWeight(inner[0])) return inner[0];
+  }
   let sib = label.nextElementSibling;
   for (let i = 0; i < 3 && sib; i += 1, sib = sib.nextElementSibling) {
     if (isEditableField(sib)) return sib;
@@ -244,11 +252,61 @@ function firstMatch(doc, selectors) {
   return null;
 }
 
+function formScopes(doc) {
+  const scopes = [];
+  for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+    if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+    let node = holder.parentElement;
+    for (let steps = 0; node && steps < 14; steps += 1, node = node.parentElement) {
+      if (node.querySelector?.('input[aria-label*="length" i]')) {
+        if (!scopes.includes(node)) scopes.push(node);
+        break;
+      }
+    }
+  }
+  return scopes;
+}
+
+function onTop(doc, scope) {
+  const view = doc.defaultView;
+  if (!view || typeof doc.elementsFromPoint !== "function") return false;
+  const rect = scope.getBoundingClientRect();
+  if (!(rect.width > 0 && rect.height > 0)) return false;
+  const clampX = (x) => Math.min(view.innerWidth - 2, Math.max(1, x));
+  const clampY = (y) => Math.min(view.innerHeight - 2, Math.max(1, y));
+  const points = [
+    [rect.left + rect.width / 2, rect.top + Math.min(rect.height / 2, 60)],
+    [rect.left + 20, rect.top + 20],
+    [rect.right - 20, rect.top + 20],
+  ];
+  return points.some(([x, y]) => {
+    const hit = doc.elementsFromPoint(clampX(x), clampY(y))
+      .find((el) => el.id !== "boxsizes-root" && !el.closest?.("#boxsizes-root"));
+    return Boolean(hit && scope.contains(hit));
+  });
+}
+
+// The list and the full order window can both be on the page. Use the form
+// a person can see. Menus that open in a portal stay outside this scope.
+export function activeScope(doc) {
+  const scopes = formScopes(doc);
+  if (scopes.length <= 1) return scopes[0] || null;
+  for (const scope of scopes.slice().reverse()) {
+    if (onTop(doc, scope)) return scope;
+  }
+  return scopes[scopes.length - 1];
+}
+
+function searchRoot(doc) {
+  return activeScope(doc) || doc;
+}
+
 function findSizeByAttribute(doc) {
+  const root = searchRoot(doc);
   const fields = {
-    L: firstMatch(doc, LENGTH_SELECTORS),
-    W: firstMatch(doc, WIDTH_SELECTORS),
-    H: firstMatch(doc, HEIGHT_SELECTORS),
+    L: firstMatch(root, LENGTH_SELECTORS),
+    W: firstMatch(root, WIDTH_SELECTORS),
+    H: firstMatch(root, HEIGHT_SELECTORS),
   };
   return clustered(fields) ? fields : null;
 }
@@ -311,7 +369,99 @@ function findSizeByRow(doc) {
   return null;
 }
 
+function packageDialog(doc) {
+  const markers = findTextElements(doc, /^save packages$/i)
+    .filter((el) => !isHidden(el) && !el.closest?.("#boxsizes-root"));
+  for (const marker of markers) {
+    let node = marker.parentElement;
+    for (let steps = 0; node && node !== doc.body && steps < 20; steps += 1, node = node.parentElement) {
+      const hasAdd = findTextElements(doc, /^add package$/i).some((el) => node.contains(el));
+      const hasPackage = findTextElements(doc, /^package \d+$/i).some((el) => node.contains(el));
+      if (hasAdd && hasPackage) return node;
+    }
+  }
+  return null;
+}
+
+function packageCards(dialog) {
+  const titles = findTextElements(dialog.ownerDocument, /^package \d+$/i)
+    .filter((el) => dialog.contains(el) && !isHidden(el));
+  const byNumber = new Map();
+  for (const title of titles) {
+    const n = Number((title.textContent || "").match(/\d+/)?.[0]);
+    if (!n || byNumber.has(n)) continue;
+    let node = title.parentElement;
+    for (let steps = 0; node && node !== dialog && steps < 10; steps += 1, node = node.parentElement) {
+      const edit = deepQueryAll(node, "button, a").find((el) => /^edit$/i.test((el.textContent || "").trim()) && !isHidden(el));
+      if (!edit) continue;
+      byNumber.set(n, { n, edit });
+      break;
+    }
+  }
+  return [...byNumber.values()].sort((a, b) => a.n - b.n);
+}
+
+function sizeInputsWithin(root) {
+  const doc = root.ownerDocument;
+  const sizeLabel = findTextElements(doc, SIZE_RE).find((el) => root.contains(el) && !isHidden(el));
+  const fields = { L: null, W: null, H: null };
+  for (const key of ["L", "W", "H"]) {
+    let best = null;
+    let bestScore = Infinity;
+    for (const label of findTextElements(doc, LETTER[key])) {
+      if (!root.contains(label) || isHidden(label)) continue;
+      const input = inputForLabel(label);
+      if (!input || !root.contains(input) || looksLikeWeight(input)) continue;
+      let score = 0;
+      if (hasLayout(label) && hasLayout(input)) score += distance(label, input);
+      if (sizeLabel && hasLayout(label) && hasLayout(sizeLabel)) score += distance(label, sizeLabel);
+      if (score < bestScore) {
+        bestScore = score;
+        best = input;
+      }
+    }
+    fields[key] = best;
+  }
+  if (distinctFields(fields)) return fields;
+  const byAttr = {
+    L: firstMatch(root, LENGTH_SELECTORS),
+    W: firstMatch(root, WIDTH_SELECTORS),
+    H: firstMatch(root, HEIGHT_SELECTORS),
+  };
+  return clustered(byAttr) ? byAttr : null;
+}
+
+// The package being edited has its Size row open and no Edit button.
+// A collapsed package still has Edit. Write the open row. If none is open,
+// open the newest package instead of the package already on the order.
+export async function focusAddedPackage(doc) {
+  const dialog = packageDialog(doc);
+  if (!dialog) return false;
+  if (sizeInputsWithin(dialog)) return true;
+  const cards = packageCards(dialog);
+  if (!cards.length) return false;
+  activate(cards[cards.length - 1].edit);
+  for (let tries = 0; tries < 10 && !sizeInputsWithin(dialog); tries += 1) {
+    await delay(80);
+  }
+  return Boolean(sizeInputsWithin(dialog));
+}
+
+function saveAddedPackage(doc) {
+  const dialog = packageDialog(doc);
+  if (!dialog) return;
+  const save = deepQueryAll(dialog, "button, a").find((el) => {
+    return /^save$/i.test((el.textContent || "").trim()) && !isHidden(el);
+  });
+  if (save) activate(save);
+}
+
 export function findSizeInputs(doc) {
+  const dialog = packageDialog(doc);
+  if (dialog) {
+    const added = sizeInputsWithin(dialog);
+    if (added) return { ...added, how: "dialog" };
+  }
   const byAttr = findSizeByAttribute(doc);
   if (byAttr) return { ...byAttr, how: "attribute" };
   const byLetter = findSizeByLetter(doc);
@@ -385,7 +535,8 @@ function controlForLabel(label) {
 // ShipStation wraps the package dropdown in <div aria-label="Package">.
 // Use that first; only fall back to guessing by distance when it is missing.
 function packageByAria(doc, sizeSet) {
-  for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+  const root = searchRoot(doc);
+  for (const holder of deepQueryAll(root, '[aria-label="package" i]')) {
     if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
     if (isPackageControl(holder) && !sizeSet.has(holder)) return holder;
     const inner = deepQueryAll(holder, 'select, [role="combobox"], button')
@@ -527,16 +678,80 @@ export function writeControlValue(el, value, { focus = false } = {}) {
   return true;
 }
 
+function stageDimensions(size, box) {
+  setNativeValue(size.W, dimText(box.w));
+  setNativeValue(size.H, dimText(box.h));
+  setNativeValue(size.L, dimText(box.l));
+}
+
+function dimensionMismatches(size, box) {
+  if (!size || !size.L || !size.W || !size.H) return ["W", "H", "L"];
+  const want = { L: box.l, W: box.w, H: box.h };
+  return ["W", "H", "L"].filter((key) => !sameDim(parseDim(size[key].value), want[key]));
+}
+
+let fillTicket = 0;
+
 export function fillDimensions(doc, box, { focus = false } = {}) {
   const size = findSizeInputs(doc);
-  const plan = [
-    [size.L, box.l],
-    [size.W, box.w],
-    [size.H, box.h],
-  ];
-  if (plan.some(([el]) => !el)) return false;
-  for (const [el, value] of plan) writeControlValue(el, dimText(value), { focus });
+  if (!size.L || !size.W || !size.H) return false;
+  const ticket = ++fillTicket;
+  // Put every side in the DOM before any event. A handler that reads the
+  // three fields then sees the full size, instead of only the last write.
+  stageDimensions(size, box);
+  dispatchInput(size.W);
+  dispatchInput(size.H);
+  dispatchInput(size.L);
+  stageDimensions(size, box);
+  if (focus && typeof size.L.blur === "function") size.L.blur();
+  repairDimensions(doc, box, ticket);
   return true;
+}
+
+function repairDimensions(doc, box, ticket) {
+  delay(40).then(() => {
+    if (ticket !== fillTicket) return;
+    const size = findSizeInputs(doc);
+    const bad = dimensionMismatches(size, box);
+    if (!size.L || !size.W || !size.H || !bad.length) return;
+    stageDimensions(size, box);
+    for (const key of bad) dispatchInput(size[key]);
+    stageDimensions(size, box);
+    const later = doc.defaultView && doc.defaultView.queueMicrotask
+      ? doc.defaultView.queueMicrotask.bind(doc.defaultView)
+      : queueMicrotask;
+    later(() => {
+      if (ticket !== fillTicket) return;
+      const latest = findSizeInputs(doc);
+      if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+        stageDimensions(latest, box);
+      }
+    });
+    return delay(40);
+  }).then(() => {
+    if (ticket !== fillTicket) return;
+    const latest = findSizeInputs(doc);
+    if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+      stageDimensions(latest, box);
+    }
+  }).catch(() => {});
+}
+
+async function settleDimensions(doc, box) {
+  const generation = applyGeneration;
+  const size = findSizeInputs(doc);
+  if (!size.L || !size.W || !size.H) return;
+  const bad = dimensionMismatches(size, box);
+  if (!bad.length) return;
+  stageDimensions(size, box);
+  for (const key of bad) dispatchInput(size[key]);
+  stageDimensions(size, box);
+  await delay(50);
+  if (generation !== applyGeneration) return;
+  const latest = findSizeInputs(doc);
+  if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+    stageDimensions(latest, box);
+  }
 }
 
 function textLines(el) {
@@ -670,7 +885,135 @@ function sanitizeBox(box) {
   const h = Number(box.h);
   const name = String(box.name || "").trim();
   if (!name || !Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
-  return { name, l, w, h, mismatch: Boolean(box.mismatch), shortcut: box.shortcut || "" };
+  return { name, l, w, h, shortcut: box.shortcut || "" };
+}
+
+function inputBesideLabel(root, idPattern, textPattern) {
+  const labels = deepQueryAll(root, "label").filter((label) => {
+    return idPattern.test(label.id || "") || textPattern.test((label.textContent || "").trim());
+  });
+  for (const label of labels) {
+    let node = label.parentElement;
+    for (let steps = 0; node && steps < 3; steps += 1, node = node.parentElement) {
+      const input = node.querySelector?.("input");
+      if (input && !isHidden(input)) return input;
+    }
+  }
+  return null;
+}
+
+export function readWeightLb(doc) {
+  const root = searchRoot(doc);
+  const lbInput = inputBesideLabel(root, /^pounds?$/i, /^\(?lbs?\)?$/i);
+  const ozInput = inputBesideLabel(root, /^ounces?$/i, /^\(?oz\)?$/i);
+  if (!lbInput && !ozInput) return null;
+  const lb = parseDim(lbInput?.value) || 0;
+  const oz = parseDim(ozInput?.value) || 0;
+  return lb + oz / 16;
+}
+
+export function readRequested(doc) {
+  const root = searchRoot(doc);
+  const label = deepQueryAll(root, "div, span, label, dt, th")
+    .find((el) => el.childElementCount === 0 && /^requested$/i.test((el.textContent || "").trim()) && !isHidden(el));
+  if (!label) return "";
+  const holder = label.nextElementSibling || label.parentElement?.nextElementSibling;
+  if (!holder) return "";
+  const leaf = deepQueryAll(holder, "*").find((el) => {
+    const text = (el.textContent || "").trim();
+    return el.childElementCount === 0 && text && !/^\(?(un)?mapped\)?$/i.test(text) && !/^browse rates$/i.test(text);
+  });
+  const text = leaf ? leaf.textContent : holder.textContent;
+  return String(text || "").replace(/\((un)?mapped\)/gi, "").replace(/browse rates/gi, "").replace(/\s+/g, " ").trim();
+}
+
+export function findServiceControl(doc) {
+  const root = searchRoot(doc);
+  for (const holder of deepQueryAll(root, '[aria-label="service" i]')) {
+    if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+    if (isPackageControl(holder)) return holder;
+    const inner = deepQueryAll(holder, 'select, [role="combobox"], button, input').find((el) => isPackageControl(el));
+    if (inner) return inner;
+  }
+  return null;
+}
+
+export function readServiceName(doc) {
+  return readControlText(findServiceControl(doc));
+}
+
+function findServiceOption(doc, service, account) {
+  const menus = deepQueryAll(doc, MENU_SELECTOR).filter((el) => !el.closest?.("#boxsizes-root"));
+  const candidates = [];
+  const seen = new Set();
+  for (const menu of menus) {
+    for (const button of deepQueryAll(menu, "button, [role='option'], li")) {
+      if (seen.has(button)) continue;
+      seen.add(button);
+      if (isHidden(button) || !namesMatch((button.textContent || "").trim(), service)) continue;
+      let group = button.parentElement;
+      let heading = "";
+      for (let steps = 0; group && steps < 4; steps += 1, group = group.parentElement) {
+        const head = Array.from(group.querySelectorAll("*")).find((el) => {
+          return el.childElementCount === 0 && !el.closest("button") && (el.textContent || "").trim();
+        });
+        if (head) {
+          heading = (head.textContent || "").replace(/\s+/g, " ").trim();
+          break;
+        }
+      }
+      candidates.push({ button, heading });
+    }
+  }
+  const usable = candidates.filter((item) => !/do not use/i.test(item.heading));
+  const wanted = usable.find((item) => item.heading.toLowerCase().includes(String(account).toLowerCase()));
+  return wanted ? wanted.button : null;
+}
+
+export async function chooseService(doc, service, account = UPS_ACCOUNT) {
+  const control = findServiceControl(doc);
+  if (!control) return false;
+  if (namesMatch(readControlText(control), service)) return true;
+  if (control.tagName === "INPUT" || control.tagName === "TEXTAREA") {
+    activate(control);
+    await delay(160);
+    writeControlValue(control, service, { focus: true });
+  } else {
+    activate(control);
+  }
+  let option = null;
+  for (let tries = 0; tries < 10 && !option; tries += 1) {
+    await delay(150);
+    option = findServiceOption(doc, service, account);
+  }
+  if (!option) {
+    pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
+    return false;
+  }
+  activate(option);
+  await delay(350);
+  const after = readServiceName(doc);
+  return after ? namesMatch(after, service) : true;
+}
+
+export async function applyService(doc, box) {
+  const safe = sanitizeBox(box);
+  if (!safe) return { wanted: "", reason: "no box", needsWeight: false, set: false };
+  const decision = serviceForBox(safe, { weightLb: readWeightLb(doc), requested: readRequested(doc) });
+  const result = {
+    wanted: decision.service,
+    reason: decision.reason,
+    needsWeight: Boolean(decision.needsWeight),
+    set: false,
+  };
+  if (!decision.service) return result;
+  try {
+    result.set = await chooseService(doc, decision.service);
+  } catch (error) {
+    result.set = false;
+  }
+  result.now = readServiceName(doc);
+  return result;
 }
 
 let applyGeneration = 0;
@@ -688,11 +1031,44 @@ export function checkApplied(doc, box) {
 // Pick the package first (ShipStation then fills its own saved size), then
 // write the saved inches, then read everything back. A second pass covers
 // a field that ShipStation re-rendered after the first write.
-export async function applyBox(doc, box, { focus = true } = {}) {
+export async function applyBox(doc, box, { focus = true, setService = true } = {}) {
   const safe = sanitizeBox(box);
   if (!safe) return { packageSet: false, dimsSet: false, verified: false };
   const generation = ++applyGeneration;
   const stale = (packageSet, dimsSet) => ({ packageSet, dimsSet, verified: false, stale: true });
+
+  const addedPackage = await focusAddedPackage(doc);
+  if (generation !== applyGeneration) return stale(false, false);
+  if (addedPackage) {
+    let dimsSet = false;
+    let got = { L: null, W: null, H: null };
+    for (let pass = 0; pass < 2; pass += 1) {
+      dimsSet = fillDimensions(doc, safe, { focus }) || dimsSet;
+      await delay(pass === 0 ? 120 : 200);
+      if (generation !== applyGeneration) return stale(true, dimsSet);
+      got = readDimensionValues(doc);
+      if (sameDim(got.L, safe.l) && sameDim(got.W, safe.w) && sameDim(got.H, safe.h)) break;
+    }
+    if (!sameDim(got.L, safe.l) || !sameDim(got.W, safe.w) || !sameDim(got.H, safe.h)) {
+      await settleDimensions(doc, safe);
+      if (generation !== applyGeneration) return stale(true, dimsSet);
+      got = readDimensionValues(doc);
+    }
+    const dimsOk = sameDim(got.L, safe.l) && sameDim(got.W, safe.w) && sameDim(got.H, safe.h);
+    if (dimsOk) saveAddedPackage(doc);
+    const result = {
+      packageSet: true,
+      dimsSet: dimsOk,
+      verified: dimsOk,
+      packageName: safe.name,
+      got,
+    };
+    if (setService && result.verified) {
+      result.service = await applyService(doc, safe);
+      if (generation !== applyGeneration) return { ...result, stale: true };
+    }
+    return result;
+  }
 
   let packageSet = namesMatch(readPackageName(doc), safe.name);
   if (!packageSet) {
@@ -715,11 +1091,21 @@ export async function applyBox(doc, box, { focus = true } = {}) {
     check = checkApplied(doc, safe);
     if (check.dimsOk) break;
   }
-  return {
+  if (check && !check.dimsOk) {
+    await settleDimensions(doc, safe);
+    if (generation !== applyGeneration) return stale(packageSet, dimsSet);
+    check = checkApplied(doc, safe);
+  }
+  const result = {
     packageSet: check.packageOk,
     dimsSet,
     verified: check.packageOk && check.dimsOk,
     packageName: check.packageName,
     got: check.got,
   };
+  if (setService && result.verified) {
+    result.service = await applyService(doc, safe);
+    if (generation !== applyGeneration) return { ...result, stale: true };
+  }
+  return result;
 }

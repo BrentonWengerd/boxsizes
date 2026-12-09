@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Box Sizes",
-  "version": "1.0.10",
+  "version": "1.0.17",
   "description": "Fill ShipStation package dimensions from your saved box sizes.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "tabs"],
   "host_permissions": [
     "*://ship4.shipstation.com/*",
     "*://*.shipstation.com/*"
@@ -22,6 +22,9 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
   },
   "content_scripts": [
     {

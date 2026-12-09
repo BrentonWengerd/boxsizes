@@ -1,6 +1,7 @@
 /* Built from src/content.js. Run npm run build after editing src. */
 (() => {
   // src/boxes.js
+  var liveCatalog = [];
   function normalizeName(value) {
     return String(value || "").toLowerCase().replace(/×/g, "x").replace(/\s+/g, "").trim();
   }
@@ -11,55 +12,96 @@
     if (left === right) return true;
     return normalizeName(left) === normalizeName(right);
   }
-  function formatSize(box2) {
-    return `${box2.l} \xD7 ${box2.w} \xD7 ${box2.h}`;
+  function formatSize(box) {
+    return `${box.l} \xD7 ${box.w} \xD7 ${box.h}`;
   }
-  function box(name, l, w, h, shortcut, mismatch = false) {
-    return { name, l, w, h, shortcut, mismatch };
+  function cleanBox(box) {
+    if (!box || typeof box !== "object") return null;
+    const name = String(box.name || "").replace(/\s+/g, " ").trim();
+    const l = Number(box.l);
+    const w = Number(box.w);
+    const h = Number(box.h);
+    if (!name || !Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
+    return {
+      name,
+      l,
+      w,
+      h,
+      shortcut: String(box.shortcut || "").replace(/\s+/g, " ").trim()
+    };
   }
-  var BOXES = [
-    box("#0 Mailer", 6, 10, 1, "Ctrl+1"),
-    box("#2 Mailer", 8.5, 12, 2, "Ctrl+2"),
-    box("#5 Mailer", 10.5, 16, 3, "Ctrl+3"),
-    box("10x7x5", 10, 7, 5, "Ctrl+4"),
-    box("12x12x6", 12, 12, 6, "Ctrl+5"),
-    box("12x12x12", 12, 12, 12, "Ctrl+6"),
-    box("12x17x12", 22, 17, 12, "Ctrl+7", true),
-    box("15x15x15", 15, 15, 15, "Ctrl+8"),
-    box("15x15x21", 15, 15, 21, "Ctrl+9"),
-    box("20x20x20", 20, 20, 20, "Ctrl+0"),
-    box("24x6x6", 24, 6, 6, "Ctrl+A"),
-    box("24x12x6", 24, 12, 6, "Ctrl+B"),
-    box("26x12x10", 26, 12, 10, "Ctrl+C"),
-    box("28x12x10", 28, 12, 10, "Ctrl+D"),
-    box("28x19x7", 28, 19, 7, "Ctrl+E"),
-    box("28x20x10", 28, 20, 10, "Ctrl+F"),
-    box("38x8x8", 38, 8, 8, "Ctrl+G"),
-    box("42x16x8", 42, 16, 8, "Ctrl+H"),
-    box("48x8x3", 48, 8, 3, "Ctrl+I"),
-    box("49x8x8", 49, 8, 8, "Ctrl+J"),
-    box("49x12x12", 49, 12, 12, "Ctrl+K"),
-    box("49x16x8", 49, 16, 8, "Ctrl+L"),
-    box("60x4x4", 61, 4.15, 4.15, "Ctrl+M", true),
-    box("60x8x3", 60, 8, 3, "Ctrl+N"),
-    box("60x10x5", 60, 10, 5, "Ctrl+O"),
-    box("60x10x10", 60, 10, 10, "Ctrl+Q"),
-    box("Earth Mat Box", 95, 12, 12, "Ctrl+R"),
-    box("Row Cover Hoop Box", 34, 30, 4, "Ctrl+S")
-  ];
-  function boxByShortcut(shortcut) {
-    return BOXES.find((item) => item.shortcut === shortcut) || null;
+  function sanitizeCatalog(catalog) {
+    if (!Array.isArray(catalog)) return [];
+    return catalog.map(cleanBox).filter(Boolean);
   }
-  function boxByName(name) {
-    return BOXES.find((item) => namesMatch(item.name, name)) || null;
+  function setCatalog(catalog) {
+    liveCatalog = sanitizeCatalog(catalog);
+    return liveCatalog;
   }
-  function shortcutFromEvent(event) {
-    if (!event || event.repeat) return "";
-    if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return "";
-    const key = event.key;
-    if (!key || key === "Control" || key.length !== 1) return "";
-    return `Ctrl+${key.toUpperCase()}`;
+  function boxByName(name, catalog = liveCatalog) {
+    const list = Array.isArray(catalog) ? catalog : liveCatalog;
+    return list.find((item) => namesMatch(item.name, name)) || null;
   }
+  var MODIFIERS = {
+    cmd: "meta",
+    command: "meta",
+    meta: "meta",
+    ctrl: "ctrl",
+    control: "ctrl",
+    alt: "alt",
+    option: "alt",
+    opt: "alt",
+    shift: "shift"
+  };
+  function parseHotkey(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return null;
+    const parts = raw.split(/\s*\+\s*/).map((part) => part.trim()).filter(Boolean);
+    if (parts.length < 2) return null;
+    const parsed = { meta: false, ctrl: false, alt: false, shift: false, key: "" };
+    const keyPart = parts[parts.length - 1];
+    if (!keyPart || MODIFIERS[keyPart.toLowerCase()]) return null;
+    for (const part of parts.slice(0, -1)) {
+      const mod = MODIFIERS[part.toLowerCase()];
+      if (!mod) return null;
+      parsed[mod] = true;
+    }
+    if (!parsed.meta && !parsed.ctrl && !parsed.alt && !parsed.shift) return null;
+    parsed.key = keyPart.length === 1 ? keyPart.toUpperCase() : keyPart;
+    return parsed;
+  }
+  function hotkeyMatchesEvent(hotkey, event) {
+    if (!event || event.repeat) return false;
+    const parsed = typeof hotkey === "string" || hotkey == null ? parseHotkey(hotkey) : hotkey;
+    if (!parsed || !parsed.key) return false;
+    if (Boolean(event.metaKey) !== Boolean(parsed.meta)) return false;
+    if (Boolean(event.ctrlKey) !== Boolean(parsed.ctrl)) return false;
+    if (Boolean(event.altKey) !== Boolean(parsed.alt)) return false;
+    if (Boolean(event.shiftKey) !== Boolean(parsed.shift)) return false;
+    const key = String(event.key || "");
+    if (!key || key === "Control" || key === "Meta" || key === "Alt" || key === "Shift") return false;
+    return key.toLowerCase() === String(parsed.key).toLowerCase();
+  }
+  function boxByShortcut(event, catalog = liveCatalog) {
+    const list = Array.isArray(catalog) ? catalog : liveCatalog;
+    if (!event || typeof event !== "object") return null;
+    return list.find((item) => item && item.shortcut && hotkeyMatchesEvent(item.shortcut, event)) || null;
+  }
+  function ariaShortcut(text) {
+    const parsed = parseHotkey(text);
+    if (!parsed) return "";
+    const mods = [];
+    if (parsed.ctrl) mods.push("Control");
+    if (parsed.meta) mods.push("Meta");
+    if (parsed.alt) mods.push("Alt");
+    if (parsed.shift) mods.push("Shift");
+    mods.push(parsed.key.length === 1 ? parsed.key.toUpperCase() : parsed.key);
+    return mods.join("+");
+  }
+
+  // src/catalog.js
+  var CATALOG_ATTR = "data-boxsizes-catalog";
+  var CATALOG_EVENT = "boxsizes-catalog";
 
   // src/sites.js
   var SITES = [
@@ -79,6 +121,71 @@
   }
   function hostAllowed(hostname) {
     return hostMatches(hostname, SITES);
+  }
+
+  // src/ship-rules.js
+  var UPS_ACCOUNT = "UPS . 01";
+  var SERVICE = {
+    ground: "UPS\xAE Ground",
+    saver: "UPS Ground Saver\xAE 1 lb or Greater"
+  };
+  var KEEP_SERVICE = ["#0 Mailer", "#2 Mailer", "#5 Mailer"];
+  var WEIGHT_SPLIT = {
+    "15x15x15": 14,
+    "24x12x6": 9
+  };
+  var SUREPOST_MAX_LB = 9;
+  var GROUND_MIN_LB = 16;
+  function sides(box) {
+    return [Number(box.l), Number(box.w), Number(box.h)].sort((a, b) => b - a);
+  }
+  function fitsInCube(box, edge = 12) {
+    return sides(box).every((side) => Number.isFinite(side) && side <= edge + 1e-9);
+  }
+  var CHANGE_REQUESTED = ["Best Way", "US Mail"];
+  function requestedAllowed(requested) {
+    const text = String(requested || "").trim();
+    return CHANGE_REQUESTED.some((name) => namesMatch(name, text));
+  }
+  function round(n) {
+    return Math.round(n * 100) / 100;
+  }
+  function serviceForBox(box, { weightLb = null, requested = "" } = {}) {
+    if (!box) return { service: "", reason: "no box" };
+    if (!requestedAllowed(requested)) {
+      const text = String(requested || "").trim();
+      return {
+        service: "",
+        reason: text ? `requested \u201C${text}\u201D keeps its service` : "requested ship via not found"
+      };
+    }
+    if (KEEP_SERVICE.some((name) => namesMatch(name, box.name))) {
+      return { service: "", reason: "mailer stays USPS" };
+    }
+    const weight = typeof weightLb === "number" && Number.isFinite(weightLb) ? weightLb : null;
+    if (weight === null || weight <= 0) {
+      return { service: "", needsWeight: true, reason: "enter the weight, then pick the box again" };
+    }
+    if (weight < 1) {
+      return { service: "", reason: "under 1 lb stays USPS" };
+    }
+    if (weight >= GROUND_MIN_LB) {
+      return { service: SERVICE.ground, reason: `${round(weight)} lb goes UPS Ground` };
+    }
+    const split = Object.entries(WEIGHT_SPLIT).find(([name]) => namesMatch(name, box.name));
+    if (split) {
+      const limit = split[1];
+      return weight <= limit ? { service: SERVICE.saver, reason: `${box.name} at ${round(weight)} lb (SurePost up to ${limit} lb)` } : { service: SERVICE.ground, reason: `${box.name} at ${round(weight)} lb (over ${limit} lb)` };
+    }
+    if (fitsInCube(box)) {
+      return weight <= SUREPOST_MAX_LB ? { service: SERVICE.saver, reason: "fits in 12 \xD7 12 \xD7 12, 1\u20139 lb" } : { service: SERVICE.ground, reason: "fits in 12 \xD7 12 \xD7 12, over 9 lb" };
+    }
+    return { service: SERVICE.ground, reason: "larger than 12 \xD7 12 \xD7 12" };
+  }
+  function shortService(name) {
+    if (namesMatch(name, SERVICE.ground)) return "UPS Ground";
+    if (namesMatch(name, SERVICE.saver)) return "SurePost";
+    return name;
   }
 
   // src/fill.js
@@ -278,6 +385,12 @@
       const inputs = editableInputs(parent).filter((input) => !label.contains(input));
       if (inputs.length === 1) return inputs[0];
     }
+    let prev = label.previousElementSibling;
+    for (let i = 0; i < 3 && prev; i += 1, prev = prev.previousElementSibling) {
+      if (isEditableField(prev) && !looksLikeWeight(prev)) return prev;
+      const inner = editableInputs(prev);
+      if (inner.length === 1 && !looksLikeWeight(inner[0])) return inner[0];
+    }
     let sib = label.nextElementSibling;
     for (let i = 0; i < 3 && sib; i += 1, sib = sib.nextElementSibling) {
       if (isEditableField(sib)) return sib;
@@ -303,11 +416,54 @@
     }
     return null;
   }
+  function formScopes(doc) {
+    const scopes = [];
+    for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+      if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+      let node = holder.parentElement;
+      for (let steps = 0; node && steps < 14; steps += 1, node = node.parentElement) {
+        if (node.querySelector?.('input[aria-label*="length" i]')) {
+          if (!scopes.includes(node)) scopes.push(node);
+          break;
+        }
+      }
+    }
+    return scopes;
+  }
+  function onTop(doc, scope) {
+    const view = doc.defaultView;
+    if (!view || typeof doc.elementsFromPoint !== "function") return false;
+    const rect = scope.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return false;
+    const clampX = (x) => Math.min(view.innerWidth - 2, Math.max(1, x));
+    const clampY = (y) => Math.min(view.innerHeight - 2, Math.max(1, y));
+    const points = [
+      [rect.left + rect.width / 2, rect.top + Math.min(rect.height / 2, 60)],
+      [rect.left + 20, rect.top + 20],
+      [rect.right - 20, rect.top + 20]
+    ];
+    return points.some(([x, y]) => {
+      const hit = doc.elementsFromPoint(clampX(x), clampY(y)).find((el2) => el2.id !== "boxsizes-root" && !el2.closest?.("#boxsizes-root"));
+      return Boolean(hit && scope.contains(hit));
+    });
+  }
+  function activeScope(doc) {
+    const scopes = formScopes(doc);
+    if (scopes.length <= 1) return scopes[0] || null;
+    for (const scope of scopes.slice().reverse()) {
+      if (onTop(doc, scope)) return scope;
+    }
+    return scopes[scopes.length - 1];
+  }
+  function searchRoot(doc) {
+    return activeScope(doc) || doc;
+  }
   function findSizeByAttribute(doc) {
+    const root = searchRoot(doc);
     const fields = {
-      L: firstMatch(doc, LENGTH_SELECTORS),
-      W: firstMatch(doc, WIDTH_SELECTORS),
-      H: firstMatch(doc, HEIGHT_SELECTORS)
+      L: firstMatch(root, LENGTH_SELECTORS),
+      W: firstMatch(root, WIDTH_SELECTORS),
+      H: firstMatch(root, HEIGHT_SELECTORS)
     };
     return clustered(fields) ? fields : null;
   }
@@ -361,7 +517,89 @@
     }
     return null;
   }
+  function packageDialog(doc) {
+    const markers = findTextElements(doc, /^save packages$/i).filter((el2) => !isHidden(el2) && !el2.closest?.("#boxsizes-root"));
+    for (const marker of markers) {
+      let node = marker.parentElement;
+      for (let steps = 0; node && node !== doc.body && steps < 20; steps += 1, node = node.parentElement) {
+        const hasAdd = findTextElements(doc, /^add package$/i).some((el2) => node.contains(el2));
+        const hasPackage = findTextElements(doc, /^package \d+$/i).some((el2) => node.contains(el2));
+        if (hasAdd && hasPackage) return node;
+      }
+    }
+    return null;
+  }
+  function packageCards(dialog) {
+    const titles = findTextElements(dialog.ownerDocument, /^package \d+$/i).filter((el2) => dialog.contains(el2) && !isHidden(el2));
+    const byNumber = /* @__PURE__ */ new Map();
+    for (const title of titles) {
+      const n = Number((title.textContent || "").match(/\d+/)?.[0]);
+      if (!n || byNumber.has(n)) continue;
+      let node = title.parentElement;
+      for (let steps = 0; node && node !== dialog && steps < 10; steps += 1, node = node.parentElement) {
+        const edit = deepQueryAll(node, "button, a").find((el2) => /^edit$/i.test((el2.textContent || "").trim()) && !isHidden(el2));
+        if (!edit) continue;
+        byNumber.set(n, { n, edit });
+        break;
+      }
+    }
+    return [...byNumber.values()].sort((a, b) => a.n - b.n);
+  }
+  function sizeInputsWithin(root) {
+    const doc = root.ownerDocument;
+    const sizeLabel = findTextElements(doc, SIZE_RE).find((el2) => root.contains(el2) && !isHidden(el2));
+    const fields = { L: null, W: null, H: null };
+    for (const key of ["L", "W", "H"]) {
+      let best = null;
+      let bestScore = Infinity;
+      for (const label of findTextElements(doc, LETTER[key])) {
+        if (!root.contains(label) || isHidden(label)) continue;
+        const input = inputForLabel(label);
+        if (!input || !root.contains(input) || looksLikeWeight(input)) continue;
+        let score = 0;
+        if (hasLayout(label) && hasLayout(input)) score += distance(label, input);
+        if (sizeLabel && hasLayout(label) && hasLayout(sizeLabel)) score += distance(label, sizeLabel);
+        if (score < bestScore) {
+          bestScore = score;
+          best = input;
+        }
+      }
+      fields[key] = best;
+    }
+    if (distinctFields(fields)) return fields;
+    const byAttr = {
+      L: firstMatch(root, LENGTH_SELECTORS),
+      W: firstMatch(root, WIDTH_SELECTORS),
+      H: firstMatch(root, HEIGHT_SELECTORS)
+    };
+    return clustered(byAttr) ? byAttr : null;
+  }
+  async function focusAddedPackage(doc) {
+    const dialog = packageDialog(doc);
+    if (!dialog) return false;
+    if (sizeInputsWithin(dialog)) return true;
+    const cards = packageCards(dialog);
+    if (!cards.length) return false;
+    activate(cards[cards.length - 1].edit);
+    for (let tries = 0; tries < 10 && !sizeInputsWithin(dialog); tries += 1) {
+      await delay(80);
+    }
+    return Boolean(sizeInputsWithin(dialog));
+  }
+  function saveAddedPackage(doc) {
+    const dialog = packageDialog(doc);
+    if (!dialog) return;
+    const save = deepQueryAll(dialog, "button, a").find((el2) => {
+      return /^save$/i.test((el2.textContent || "").trim()) && !isHidden(el2);
+    });
+    if (save) activate(save);
+  }
   function findSizeInputs(doc) {
+    const dialog = packageDialog(doc);
+    if (dialog) {
+      const added = sizeInputsWithin(dialog);
+      if (added) return { ...added, how: "dialog" };
+    }
     const byAttr = findSizeByAttribute(doc);
     if (byAttr) return { ...byAttr, how: "attribute" };
     const byLetter = findSizeByLetter(doc);
@@ -425,7 +663,8 @@
     return best;
   }
   function packageByAria(doc, sizeSet) {
-    for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+    const root = searchRoot(doc);
+    for (const holder of deepQueryAll(root, '[aria-label="package" i]')) {
       if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
       if (isPackageControl(holder) && !sizeSet.has(holder)) return holder;
       const inner = deepQueryAll(holder, 'select, [role="combobox"], button').find((el2) => isPackageControl(el2) && !sizeSet.has(el2));
@@ -546,16 +785,72 @@
     if (focus && typeof el2.blur === "function") el2.blur();
     return true;
   }
-  function fillDimensions(doc, box2, { focus = false } = {}) {
+  function stageDimensions(size, box) {
+    setNativeValue(size.W, dimText(box.w));
+    setNativeValue(size.H, dimText(box.h));
+    setNativeValue(size.L, dimText(box.l));
+  }
+  function dimensionMismatches(size, box) {
+    if (!size || !size.L || !size.W || !size.H) return ["W", "H", "L"];
+    const want = { L: box.l, W: box.w, H: box.h };
+    return ["W", "H", "L"].filter((key) => !sameDim(parseDim(size[key].value), want[key]));
+  }
+  var fillTicket = 0;
+  function fillDimensions(doc, box, { focus = false } = {}) {
     const size = findSizeInputs(doc);
-    const plan = [
-      [size.L, box2.l],
-      [size.W, box2.w],
-      [size.H, box2.h]
-    ];
-    if (plan.some(([el2]) => !el2)) return false;
-    for (const [el2, value] of plan) writeControlValue(el2, dimText(value), { focus });
+    if (!size.L || !size.W || !size.H) return false;
+    const ticket = ++fillTicket;
+    stageDimensions(size, box);
+    dispatchInput(size.W);
+    dispatchInput(size.H);
+    dispatchInput(size.L);
+    stageDimensions(size, box);
+    if (focus && typeof size.L.blur === "function") size.L.blur();
+    repairDimensions(doc, box, ticket);
     return true;
+  }
+  function repairDimensions(doc, box, ticket) {
+    delay(40).then(() => {
+      if (ticket !== fillTicket) return;
+      const size = findSizeInputs(doc);
+      const bad = dimensionMismatches(size, box);
+      if (!size.L || !size.W || !size.H || !bad.length) return;
+      stageDimensions(size, box);
+      for (const key of bad) dispatchInput(size[key]);
+      stageDimensions(size, box);
+      const later = doc.defaultView && doc.defaultView.queueMicrotask ? doc.defaultView.queueMicrotask.bind(doc.defaultView) : queueMicrotask;
+      later(() => {
+        if (ticket !== fillTicket) return;
+        const latest = findSizeInputs(doc);
+        if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+          stageDimensions(latest, box);
+        }
+      });
+      return delay(40);
+    }).then(() => {
+      if (ticket !== fillTicket) return;
+      const latest = findSizeInputs(doc);
+      if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+        stageDimensions(latest, box);
+      }
+    }).catch(() => {
+    });
+  }
+  async function settleDimensions(doc, box) {
+    const generation = applyGeneration;
+    const size = findSizeInputs(doc);
+    if (!size.L || !size.W || !size.H) return;
+    const bad = dimensionMismatches(size, box);
+    if (!bad.length) return;
+    stageDimensions(size, box);
+    for (const key of bad) dispatchInput(size[key]);
+    stageDimensions(size, box);
+    await delay(50);
+    if (generation !== applyGeneration) return;
+    const latest = findSizeInputs(doc);
+    if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+      stageDimensions(latest, box);
+    }
   }
   function textLines(el2) {
     const raw = (el2.innerText || el2.textContent || "").trim();
@@ -667,28 +962,179 @@
     pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
     return false;
   }
-  function sanitizeBox(box2) {
-    if (!box2) return null;
-    const l = Number(box2.l);
-    const w = Number(box2.w);
-    const h = Number(box2.h);
-    const name = String(box2.name || "").trim();
+  function sanitizeBox(box) {
+    if (!box) return null;
+    const l = Number(box.l);
+    const w = Number(box.w);
+    const h = Number(box.h);
+    const name = String(box.name || "").trim();
     if (!name || !Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
-    return { name, l, w, h, mismatch: Boolean(box2.mismatch), shortcut: box2.shortcut || "" };
+    return { name, l, w, h, shortcut: box.shortcut || "" };
+  }
+  function inputBesideLabel(root, idPattern, textPattern) {
+    const labels = deepQueryAll(root, "label").filter((label) => {
+      return idPattern.test(label.id || "") || textPattern.test((label.textContent || "").trim());
+    });
+    for (const label of labels) {
+      let node = label.parentElement;
+      for (let steps = 0; node && steps < 3; steps += 1, node = node.parentElement) {
+        const input = node.querySelector?.("input");
+        if (input && !isHidden(input)) return input;
+      }
+    }
+    return null;
+  }
+  function readWeightLb(doc) {
+    const root = searchRoot(doc);
+    const lbInput = inputBesideLabel(root, /^pounds?$/i, /^\(?lbs?\)?$/i);
+    const ozInput = inputBesideLabel(root, /^ounces?$/i, /^\(?oz\)?$/i);
+    if (!lbInput && !ozInput) return null;
+    const lb = parseDim(lbInput?.value) || 0;
+    const oz = parseDim(ozInput?.value) || 0;
+    return lb + oz / 16;
+  }
+  function readRequested(doc) {
+    const root = searchRoot(doc);
+    const label = deepQueryAll(root, "div, span, label, dt, th").find((el2) => el2.childElementCount === 0 && /^requested$/i.test((el2.textContent || "").trim()) && !isHidden(el2));
+    if (!label) return "";
+    const holder = label.nextElementSibling || label.parentElement?.nextElementSibling;
+    if (!holder) return "";
+    const leaf = deepQueryAll(holder, "*").find((el2) => {
+      const text2 = (el2.textContent || "").trim();
+      return el2.childElementCount === 0 && text2 && !/^\(?(un)?mapped\)?$/i.test(text2) && !/^browse rates$/i.test(text2);
+    });
+    const text = leaf ? leaf.textContent : holder.textContent;
+    return String(text || "").replace(/\((un)?mapped\)/gi, "").replace(/browse rates/gi, "").replace(/\s+/g, " ").trim();
+  }
+  function findServiceControl(doc) {
+    const root = searchRoot(doc);
+    for (const holder of deepQueryAll(root, '[aria-label="service" i]')) {
+      if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+      if (isPackageControl(holder)) return holder;
+      const inner = deepQueryAll(holder, 'select, [role="combobox"], button, input').find((el2) => isPackageControl(el2));
+      if (inner) return inner;
+    }
+    return null;
+  }
+  function readServiceName(doc) {
+    return readControlText(findServiceControl(doc));
+  }
+  function findServiceOption(doc, service, account) {
+    const menus = deepQueryAll(doc, MENU_SELECTOR).filter((el2) => !el2.closest?.("#boxsizes-root"));
+    const candidates = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const menu of menus) {
+      for (const button of deepQueryAll(menu, "button, [role='option'], li")) {
+        if (seen.has(button)) continue;
+        seen.add(button);
+        if (isHidden(button) || !namesMatch((button.textContent || "").trim(), service)) continue;
+        let group = button.parentElement;
+        let heading = "";
+        for (let steps = 0; group && steps < 4; steps += 1, group = group.parentElement) {
+          const head = Array.from(group.querySelectorAll("*")).find((el2) => {
+            return el2.childElementCount === 0 && !el2.closest("button") && (el2.textContent || "").trim();
+          });
+          if (head) {
+            heading = (head.textContent || "").replace(/\s+/g, " ").trim();
+            break;
+          }
+        }
+        candidates.push({ button, heading });
+      }
+    }
+    const usable = candidates.filter((item) => !/do not use/i.test(item.heading));
+    const wanted = usable.find((item) => item.heading.toLowerCase().includes(String(account).toLowerCase()));
+    return wanted ? wanted.button : null;
+  }
+  async function chooseService(doc, service, account = UPS_ACCOUNT) {
+    const control = findServiceControl(doc);
+    if (!control) return false;
+    if (namesMatch(readControlText(control), service)) return true;
+    if (control.tagName === "INPUT" || control.tagName === "TEXTAREA") {
+      activate(control);
+      await delay(160);
+      writeControlValue(control, service, { focus: true });
+    } else {
+      activate(control);
+    }
+    let option = null;
+    for (let tries = 0; tries < 10 && !option; tries += 1) {
+      await delay(150);
+      option = findServiceOption(doc, service, account);
+    }
+    if (!option) {
+      pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
+      return false;
+    }
+    activate(option);
+    await delay(350);
+    const after = readServiceName(doc);
+    return after ? namesMatch(after, service) : true;
+  }
+  async function applyService(doc, box) {
+    const safe = sanitizeBox(box);
+    if (!safe) return { wanted: "", reason: "no box", needsWeight: false, set: false };
+    const decision = serviceForBox(safe, { weightLb: readWeightLb(doc), requested: readRequested(doc) });
+    const result = {
+      wanted: decision.service,
+      reason: decision.reason,
+      needsWeight: Boolean(decision.needsWeight),
+      set: false
+    };
+    if (!decision.service) return result;
+    try {
+      result.set = await chooseService(doc, decision.service);
+    } catch (error) {
+      result.set = false;
+    }
+    result.now = readServiceName(doc);
+    return result;
   }
   var applyGeneration = 0;
-  function checkApplied(doc, box2) {
+  function checkApplied(doc, box) {
     const packageName = readPackageName(doc);
     const got = readDimensionValues(doc);
-    const packageOk = namesMatch(packageName, box2.name);
-    const dimsOk = sameDim(got.L, box2.l) && sameDim(got.W, box2.w) && sameDim(got.H, box2.h);
+    const packageOk = namesMatch(packageName, box.name);
+    const dimsOk = sameDim(got.L, box.l) && sameDim(got.W, box.w) && sameDim(got.H, box.h);
     return { packageOk, dimsOk, packageName, got };
   }
-  async function applyBox(doc, box2, { focus = true } = {}) {
-    const safe = sanitizeBox(box2);
+  async function applyBox(doc, box, { focus = true, setService = true } = {}) {
+    const safe = sanitizeBox(box);
     if (!safe) return { packageSet: false, dimsSet: false, verified: false };
     const generation = ++applyGeneration;
     const stale = (packageSet2, dimsSet2) => ({ packageSet: packageSet2, dimsSet: dimsSet2, verified: false, stale: true });
+    const addedPackage = await focusAddedPackage(doc);
+    if (generation !== applyGeneration) return stale(false, false);
+    if (addedPackage) {
+      let dimsSet2 = false;
+      let got = { L: null, W: null, H: null };
+      for (let pass = 0; pass < 2; pass += 1) {
+        dimsSet2 = fillDimensions(doc, safe, { focus }) || dimsSet2;
+        await delay(pass === 0 ? 120 : 200);
+        if (generation !== applyGeneration) return stale(true, dimsSet2);
+        got = readDimensionValues(doc);
+        if (sameDim(got.L, safe.l) && sameDim(got.W, safe.w) && sameDim(got.H, safe.h)) break;
+      }
+      if (!sameDim(got.L, safe.l) || !sameDim(got.W, safe.w) || !sameDim(got.H, safe.h)) {
+        await settleDimensions(doc, safe);
+        if (generation !== applyGeneration) return stale(true, dimsSet2);
+        got = readDimensionValues(doc);
+      }
+      const dimsOk = sameDim(got.L, safe.l) && sameDim(got.W, safe.w) && sameDim(got.H, safe.h);
+      if (dimsOk) saveAddedPackage(doc);
+      const result2 = {
+        packageSet: true,
+        dimsSet: dimsOk,
+        verified: dimsOk,
+        packageName: safe.name,
+        got
+      };
+      if (setService && result2.verified) {
+        result2.service = await applyService(doc, safe);
+        if (generation !== applyGeneration) return { ...result2, stale: true };
+      }
+      return result2;
+    }
     let packageSet = namesMatch(readPackageName(doc), safe.name);
     if (!packageSet) {
       try {
@@ -709,13 +1155,48 @@
       check = checkApplied(doc, safe);
       if (check.dimsOk) break;
     }
-    return {
+    if (check && !check.dimsOk) {
+      await settleDimensions(doc, safe);
+      if (generation !== applyGeneration) return stale(packageSet, dimsSet);
+      check = checkApplied(doc, safe);
+    }
+    const result = {
       packageSet: check.packageOk,
       dimsSet,
       verified: check.packageOk && check.dimsOk,
       packageName: check.packageName,
       got: check.got
     };
+    if (setService && result.verified) {
+      result.service = await applyService(doc, safe);
+      if (generation !== applyGeneration) return { ...result, stale: true };
+    }
+    return result;
+  }
+
+  // src/report.js
+  function withService(base, svc) {
+    if (!svc || base.startsWith("\u26A0")) return base;
+    if (svc.needsWeight) return `\u26A0 ${base}. Enter the weight, then pick the box again.`;
+    if (!svc.wanted) return base;
+    if (!svc.set) return `\u26A0 ${base}, but couldn't set ${shortService(svc.wanted)}. Pick it in Service.`;
+    return `${base} \xB7 ${shortService(svc.wanted)}`;
+  }
+  function describeFill(box, result) {
+    const size = formatSize(box);
+    if (!result || !result.dimsSet && !result.packageSet) {
+      return "Couldn't find the package size fields. Open an order, then try again.";
+    }
+    if (result.verified === false && !result.stale) {
+      const got = result.got || {};
+      const shown = [got.L, got.W, got.H].map((v) => v === null || v === void 0 ? "?" : v).join(" \xD7 ");
+      const pkg = result.packageName || "not set";
+      return `\u26A0 Check this order: package is \u201C${pkg}\u201D, size is ${shown}. Expected ${box.name} at ${size}.`;
+    }
+    let base = `Set package to ${box.name}`;
+    if (result.dimsSet && result.packageSet) base = `Applied ${box.name}`;
+    else if (result.dimsSet) base = `Filled size ${size}`;
+    return withService(base, result.service);
   }
 
   // src/styles.js
@@ -739,7 +1220,7 @@
     align-items: center;
     gap: 8px;
     border: 0;
-    background: #1f6a45;
+    background: #6200EE;
     color: #fff;
     border-radius: 999px;
     padding: 10px 16px 10px 12px;
@@ -750,12 +1231,18 @@
     pointer-events: auto;
     box-shadow: 0 8px 22px rgba(36, 28, 20, 0.28);
   }
+  .bs-launcher:hover,
+  .bs-launcher:active {
+    background: #3700B3;
+  }
   .bs-launcher:focus-visible,
   .bs-hide:focus-visible,
   .bs-auto:focus-visible,
+  .bs-gear:focus-visible,
+  .bs-choice:focus-visible,
   .bs-card:focus-visible,
   .bs-search:focus-visible {
-    outline: 2px solid #1f6a45;
+    outline: 2px solid #6200EE;
     outline-offset: 2px;
   }
   .bs-mark {
@@ -763,7 +1250,7 @@
     height: 18px;
     border-radius: 4px;
     background: #fbf7f1;
-    box-shadow: inset 0 0 0 2px #1f6a45, inset 0 -6px 0 #d7efe2;
+    box-shadow: inset 0 0 0 2px #6200EE, inset 0 -6px 0 #E4D4FB;
   }
   .bs-dot {
     width: 9px;
@@ -771,7 +1258,7 @@
     border-radius: 99px;
     background: #f0c36a;
   }
-  .bs-dot.ready { background: #e9fff3; }
+  .bs-dot.ready { background: #ffffff; }
   .bs-panel {
     position: fixed;
     left: 12px;
@@ -792,12 +1279,15 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 12px 12px 8px;
+    padding: 12px 16px 8px;
     cursor: grab;
     user-select: none;
     touch-action: none;
+    position: relative;
+    z-index: 2;
   }
   .bs-header:active { cursor: grabbing; }
+  .bs-header button:active { cursor: pointer; }
   .bs-header button,
   .bs-header input { cursor: pointer; touch-action: auto; }
   .bs-title {
@@ -816,9 +1306,89 @@
     cursor: pointer;
   }
   .bs-auto[aria-pressed="true"] {
-    background: #1f6a45;
-    border-color: #1f6a45;
+    background: #6200EE;
+    border-color: #6200EE;
     color: #fff;
+  }
+  .bs-auto[aria-pressed="true"]:hover,
+  .bs-auto[aria-pressed="true"]:active {
+    background: #3700B3;
+    border-color: #3700B3;
+  }
+  .bs-settings {
+    position: relative;
+    flex: none;
+  }
+  .bs-gear {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #d9cfc0;
+    background: #fffdf9;
+    color: #5c5146;
+    border-radius: 999px;
+  }
+  .bs-gear svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+  .bs-gear:hover {
+    border-color: #6200EE;
+    color: #6200EE;
+  }
+  .bs-gear[aria-expanded="true"] {
+    background: #6200EE;
+    border-color: #6200EE;
+    color: #fff;
+  }
+  .bs-gear[aria-expanded="true"]:hover,
+  .bs-gear[aria-expanded="true"]:active {
+    background: #3700B3;
+    border-color: #3700B3;
+  }
+  .bs-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 5;
+    min-width: 172px;
+    padding: 6px;
+    background: #fffdf9;
+    border: 1px solid #e4d8c6;
+    border-radius: 12px;
+    box-shadow: 0 12px 28px rgba(36, 28, 20, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .bs-choice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #241c14;
+    white-space: nowrap;
+  }
+  .bs-choice:hover { background: #f3eee6; }
+  .bs-choice[aria-checked="true"] {
+    background: #EDE7F6;
+    color: #6200EE;
+  }
+  .bs-choice[aria-checked="true"]::after {
+    content: "\u2713";
+    font-weight: 700;
   }
   .bs-search {
     margin: 0 12px 8px;
@@ -858,12 +1428,18 @@
     background: #fffdf9;
     cursor: pointer;
   }
-  .bs-card:hover { border-color: #1f6a45; }
+  .bs-card:hover { border-color: #6200EE; }
   .bs-card.bs-on {
-    border-color: #1f6a45;
-    box-shadow: inset 0 0 0 1px #1f6a45;
+    border-color: #6200EE;
+    box-shadow: inset 0 0 0 1px #6200EE;
+    background: #f6f0fc;
   }
   .bs-card.bs-warn { background: #fbf1dc; border-color: #e4c48a; }
+  .bs-card.bs-on.bs-warn {
+    border-color: #6200EE;
+    box-shadow: inset 0 0 0 1px #6200EE;
+    background: #fbf1dc;
+  }
   .bs-card-top, .bs-name, .bs-dims, .bs-flag {
     display: flex;
     width: 100%;
@@ -964,22 +1540,64 @@
   }
 `;
 
+  // src/window-mode.js
+  var WINDOW_MODE_PAGE = "page";
+  var WINDOW_MODE_POPUP = "popup";
+  var WINDOW_MESSAGE = "boxsizes:window";
+  var APPLY_MESSAGE = "boxsizes:apply";
+  var CONFIG_MESSAGE = "boxsizes:config";
+  var WINDOW_CHOICES = [
+    { mode: WINDOW_MODE_PAGE, label: "On this page" },
+    { mode: WINDOW_MODE_POPUP, label: "Own window" }
+  ];
+  function normalizeWindowMode(value) {
+    return value === WINDOW_MODE_POPUP ? WINDOW_MODE_POPUP : WINDOW_MODE_PAGE;
+  }
+  function shouldRequestPopupOnLoad(savedMode) {
+    return normalizeWindowMode(savedMode) === WINDOW_MODE_POPUP;
+  }
+  function loadWindowAction(savedMode) {
+    return shouldRequestPopupOnLoad(savedMode) ? "popup" : null;
+  }
+  function choiceWindowAction(mode) {
+    return normalizeWindowMode(mode) === WINDOW_MODE_POPUP ? "popup" : "page";
+  }
+
   // src/content.js
   var resultObserver = null;
   var statusTimer = 0;
   var keyListener = null;
   var resizeListener = null;
+  var outsideListener = null;
+  var shadowListener = null;
+  var runtimeListener = null;
+  var storageListener = null;
   if (hostAllowed(location.hostname)) {
     mount();
     window.setInterval(() => {
       if (!document.getElementById("boxsizes-root")) mount();
     }, 2e3);
   }
+  function listenRuntime(handler) {
+    const onMessage = chrome.runtime && chrome.runtime.onMessage;
+    if (runtimeListener && onMessage) onMessage.removeListener(runtimeListener);
+    runtimeListener = handler;
+    if (onMessage) onMessage.addListener(runtimeListener);
+  }
+  function listenStorage(handler) {
+    const onChanged = chrome.storage && chrome.storage.onChanged;
+    if (storageListener && onChanged) onChanged.removeListener(storageListener);
+    storageListener = handler;
+    if (onChanged) onChanged.addListener(storageListener);
+  }
   function mount() {
     if (resultObserver) resultObserver.disconnect();
     window.clearInterval(statusTimer);
     if (keyListener) document.removeEventListener("keydown", keyListener, true);
     if (resizeListener) window.removeEventListener("resize", resizeListener);
+    if (outsideListener) document.removeEventListener("pointerdown", outsideListener, true);
+    outsideListener = null;
+    shadowListener = null;
     document.getElementById("boxsizes-root")?.remove();
     const host = document.createElement("div");
     host.id = "boxsizes-root";
@@ -1008,16 +1626,40 @@
     launcher.append(el("span", "bs-mark"), document.createTextNode("Boxes"), el("span", "bs-dot"));
     const dot = launcher.querySelector(".bs-dot");
     const panel = el("section", "bs-panel");
-    panel.hidden = false;
+    panel.hidden = true;
     panel.setAttribute("aria-label", "Box sizes");
     const header = el("div", "bs-header");
     const title = el("div", "bs-title", "Box sizes");
     const autoButton = el("button", "bs-auto", "Auto");
     autoButton.type = "button";
-    autoButton.title = "When you pick a saved box in ShipStation's Package list, fill its saved size.";
+    autoButton.title = "When you pick a package in ShipStation's Package list, fill its inches.";
     const hideButton = el("button", "bs-hide", "Hide");
     hideButton.type = "button";
-    header.append(title, autoButton, hideButton);
+    const settings = el("div", "bs-settings");
+    const gearButton = el("button", "bs-gear");
+    gearButton.type = "button";
+    gearButton.setAttribute("aria-label", "Settings");
+    gearButton.title = "Settings";
+    gearButton.setAttribute("aria-haspopup", "menu");
+    gearButton.setAttribute("aria-expanded", "false");
+    gearButton.setAttribute("aria-controls", "bs-window-menu");
+    gearButton.append(gearIcon());
+    const menu = el("div", "bs-menu");
+    menu.id = "bs-window-menu";
+    menu.hidden = true;
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Settings");
+    const choices = /* @__PURE__ */ new Map();
+    for (const choice of WINDOW_CHOICES) {
+      const button = el("button", "bs-choice", choice.label);
+      button.type = "button";
+      button.setAttribute("role", "menuitemradio");
+      button.dataset.mode = choice.mode;
+      choices.set(choice.mode, button);
+      menu.append(button);
+    }
+    settings.append(gearButton, menu);
+    header.append(title, autoButton, hideButton, settings);
     const search = el("input", "bs-search");
     search.type = "search";
     search.placeholder = "Search boxes";
@@ -1050,13 +1692,36 @@
     let fittedToColumn = false;
     let fitTries = 0;
     let userPlaced = false;
+    let windowMode = "page";
+    let menuOpen = false;
+    let modeTouched = false;
     let storageReady = false;
     let seenPath = location.pathname;
     let activeName = "";
     let applying = false;
     let toastTimer = 0;
     let seq = 0;
+    let catalog = [];
+    let catalogJson = "";
     const pending = /* @__PURE__ */ new Map();
+    function useCatalog(next, { persist = false } = {}) {
+      const clean = sanitizeCatalog(next);
+      const json = JSON.stringify(clean);
+      if (json === catalogJson) return;
+      catalogJson = json;
+      catalog = clean;
+      setCatalog(catalog);
+      render(search.value);
+      if (persist && catalog.length) storageSet({ boxCatalog: catalog });
+    }
+    function readCatalogAttr() {
+      const raw = document.documentElement.getAttribute(CATALOG_ATTR);
+      if (!raw) return;
+      try {
+        useCatalog(JSON.parse(raw), { persist: true });
+      } catch (error) {
+      }
+    }
     function place(nextLeft, nextTop, nextWidth, nextHeight) {
       if (nextWidth) width = clampWidth(nextWidth);
       const pos = clampPos(nextLeft, nextTop, width);
@@ -1087,8 +1752,27 @@
       fittedToColumn = true;
       storageSet({ placed: true, left, top, width, height });
     }
+    function ownWindow() {
+      return windowMode === WINDOW_MODE_POPUP;
+    }
+    function concealForOwnWindow() {
+      panel.hidden = true;
+      launcher.setAttribute("aria-pressed", "true");
+    }
+    function revealPagePanel() {
+      open = true;
+      panel.hidden = false;
+      launcher.setAttribute("aria-pressed", "true");
+      if (userPlaced) place(left, top, width);
+      else dock();
+    }
     function setOpen(next) {
+      if (ownWindow()) {
+        concealForOwnWindow();
+        return;
+      }
       open = next;
+      if (!next) setMenuOpen(false);
       panel.hidden = !open;
       launcher.setAttribute("aria-pressed", next ? "true" : "false");
       if (userPlaced) place(left, top, width);
@@ -1098,9 +1782,44 @@
     function setAuto(next) {
       autoFill = next;
       autoButton.setAttribute("aria-pressed", next ? "true" : "false");
-      autoButton.title = next ? "Auto-fill is on. Picking a saved box in ShipStation's Package list fills its saved size. Opening an order never changes it." : "Auto-fill is off. Click a card or use a Control shortcut.";
+      autoButton.title = next ? "Auto-fill is on. Picking a package in ShipStation's Package list fills its inches. Opening an order never changes it." : "Auto-fill is off. Click a card or use its preset hotkey.";
       send({ type: "config", autoFill });
       storageSet({ autoFill });
+    }
+    function markWindowMode() {
+      for (const [mode, button] of choices) {
+        const on = mode === windowMode;
+        button.setAttribute("aria-checked", on ? "true" : "false");
+        button.classList.toggle("bs-on", on);
+      }
+    }
+    function setMenuOpen(next) {
+      menuOpen = next;
+      menu.hidden = !next;
+      gearButton.setAttribute("aria-expanded", next ? "true" : "false");
+      if (!next) return;
+      const current = choices.get(windowMode) || choices.get("page");
+      if (current) current.focus({ preventScroll: true });
+    }
+    function chooseWindowMode(mode) {
+      modeTouched = true;
+      windowMode = normalizeWindowMode(mode);
+      markWindowMode();
+      setMenuOpen(false);
+      gearButton.focus({ preventScroll: true });
+      if (ownWindow()) concealForOwnWindow();
+      else revealPagePanel();
+      storageSet({ windowMode }, () => {
+        requestWindow(choiceWindowAction(windowMode));
+      });
+    }
+    function requestWindow(action) {
+      try {
+        chrome.runtime.sendMessage({ type: WINDOW_MESSAGE, action }, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch (error) {
+      }
     }
     function showToast(message) {
       toast.textContent = message;
@@ -1114,34 +1833,35 @@
     }
     function render(query) {
       const q = query.trim().toLowerCase();
-      const shown = BOXES.filter((box2) => {
+      const shown = catalog.filter((box) => {
         if (!q) return true;
-        return `${box2.name} ${box2.l} ${box2.w} ${box2.h} ${box2.shortcut}`.toLowerCase().includes(q);
+        return `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut || ""}`.toLowerCase().includes(q);
       });
       list.replaceChildren();
+      if (!catalog.length) {
+        list.append(el("p", "bs-empty", "Waiting for the shipment form."));
+        return;
+      }
       if (!shown.length) {
         list.append(el("p", "bs-empty", "No box matches that search."));
         return;
       }
-      for (const box2 of shown) list.append(card(box2));
+      for (const box of shown) list.append(card(box));
     }
-    function card(box2) {
+    function card(box) {
       const button = el("button", "bs-card");
       button.type = "button";
-      button.dataset.name = box2.name;
-      if (box2.mismatch) button.classList.add("bs-warn");
-      if (box2.name === activeName) button.classList.add("bs-on");
-      button.setAttribute("aria-keyshortcuts", box2.shortcut.replace("Ctrl+", "Control+"));
+      button.dataset.name = box.name;
+      if (box.name === activeName) button.classList.add("bs-on");
+      const shortcut = String(box.shortcut || "").trim();
+      const aria = ariaShortcut(shortcut);
+      if (aria) button.setAttribute("aria-keyshortcuts", aria);
       const topRow = el("span", "bs-card-top");
-      topRow.append(el("span", "bs-name", box2.name), kbd(box2.shortcut));
-      button.append(topRow, el("span", "bs-dims", formatSize(box2)));
-      if (box2.mismatch) {
-        button.title = `${box2.name} is saved as ${formatSize(box2)} inches.`;
-        button.append(el("span", "bs-flag", "Name differs"));
-      } else {
-        button.title = `${box2.name}, ${formatSize(box2)} inches, ${box2.shortcut}`;
-      }
-      button.addEventListener("click", () => onApply(box2));
+      topRow.append(el("span", "bs-name", box.name));
+      if (shortcut) topRow.append(kbd(shortcut));
+      button.append(topRow, el("span", "bs-dims", formatSize(box)));
+      button.title = shortcut ? `${box.name}, ${formatSize(box)} inches, ${shortcut}` : `${box.name}, ${formatSize(box)} inches`;
+      button.addEventListener("click", () => onApply(box));
       return button;
     }
     function markActive(name) {
@@ -1155,7 +1875,7 @@
       const form = inspectForm(document);
       dot.classList.toggle("ready", form.ready);
       if (!applying) {
-        const current = form.packageName ? boxByName(form.packageName) : null;
+        const current = form.packageName ? boxByName(form.packageName, catalog) : null;
         const name = current ? current.name : "";
         if (name !== activeName) markActive(name);
       }
@@ -1175,13 +1895,13 @@
     function send(payload) {
       document.documentElement.setAttribute(CMD_ATTR, JSON.stringify({ ...payload, t: Date.now() }));
     }
-    function requestApply(box2) {
+    function requestApply(box) {
       const id = ++seq;
       return new Promise((resolve) => {
         const timer = window.setTimeout(() => {
           pending.delete(id);
           resolve(null);
-        }, 5e3);
+        }, 12e3);
         pending.set(id, (result) => {
           window.clearTimeout(timer);
           resolve(result);
@@ -1190,30 +1910,31 @@
           type: "apply",
           id,
           box: {
-            name: box2.name,
-            l: box2.l,
-            w: box2.w,
-            h: box2.h,
-            mismatch: box2.mismatch,
-            shortcut: box2.shortcut
+            name: box.name,
+            l: box.l,
+            w: box.w,
+            h: box.h,
+            shortcut: box.shortcut || ""
           }
         });
       });
     }
-    async function onApply(box2) {
-      if (applying) return;
+    async function onApply(box) {
+      if (applying || !box) return null;
       applying = true;
-      markActive(box2.name);
+      markActive(box.name);
       try {
-        let result = await requestApply(box2);
-        if (!result) result = await applyBox(document, box2, { focus: true });
-        showToast(describe(box2, result));
+        let result = await requestApply(box);
+        if (!result) result = await applyBox(document, box, { focus: true });
+        showToast(describeFill(box, result));
+        return result;
       } finally {
         applying = false;
         updateStatus();
       }
     }
     resultObserver = new MutationObserver(() => {
+      readCatalogAttr();
       const raw = document.documentElement.getAttribute(RES_ATTR);
       if (!raw) return;
       document.documentElement.removeAttribute(RES_ATTR);
@@ -1230,15 +1951,43 @@
         return;
       }
       if (data.type === "auto") {
-        showToast(data.mismatch ? `Filled saved size ${data.size}` : `Filled ${data.size}`);
+        showToast(withService(`Filled ${data.size}`, data.service));
         updateStatus();
       }
     });
-    resultObserver.observe(document.documentElement, { attributes: true, attributeFilter: [RES_ATTR] });
+    resultObserver.observe(document.documentElement, { attributes: true, attributeFilter: [RES_ATTR, CATALOG_ATTR] });
+    document.addEventListener(CATALOG_EVENT, (event) => {
+      if (Array.isArray(event.detail)) useCatalog(event.detail, { persist: true });
+    });
+    readCatalogAttr();
     search.addEventListener("input", () => render(search.value));
     hideButton.addEventListener("click", () => setOpen(false));
     autoButton.addEventListener("click", () => setAuto(!autoFill));
-    launcher.addEventListener("click", () => setOpen(!open));
+    launcher.addEventListener("click", () => {
+      if (ownWindow()) {
+        requestWindow("popup");
+        return;
+      }
+      setOpen(!open);
+    });
+    gearButton.addEventListener("click", () => setMenuOpen(!menuOpen));
+    for (const [mode, button] of choices) {
+      button.addEventListener("click", () => chooseWindowMode(mode));
+    }
+    shadowListener = (event) => {
+      if (!menuOpen) return;
+      if (settings.contains(event.target)) return;
+      setMenuOpen(false);
+    };
+    outsideListener = (event) => {
+      if (!menuOpen) return;
+      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+      if (path.includes(host) || path.includes(settings)) return;
+      setMenuOpen(false);
+    };
+    shadow.addEventListener("pointerdown", shadowListener);
+    document.addEventListener("pointerdown", outsideListener, true);
+    markWindowMode();
     bindMove(header);
     bindResize(resizeWidth);
     bindResizeHeight(resizeHeight);
@@ -1250,7 +1999,6 @@
     document.addEventListener("keydown", keyListener, true);
     window.addEventListener("resize", resizeListener);
     render("");
-    if (onOrdersPage()) setOpen(true);
     dock();
     window.requestAnimationFrame(() => {
       if (host.isConnected) dock();
@@ -1264,44 +2012,107 @@
           fittedToColumn = false;
           fitTries = 0;
         }
-        if (onOrdersPage()) setOpen(true);
+        if (onOrdersPage() && !ownWindow()) setOpen(true);
       }
-      if (open && !userPlaced && !fittedToColumn && fitTries < 40) {
+      if (open && !userPlaced && !fittedToColumn && fitTries < 40 && !ownWindow()) {
         fitTries += 1;
         dock();
       }
     }, 400);
-    storageGet({ autoFill: true, placed: false, left: 12, top: 68, width: 520, height: 640 }).then((data) => {
+    storageGet({
+      autoFill: true,
+      placed: false,
+      left: 12,
+      top: 68,
+      width: 520,
+      height: 640,
+      windowMode: "page"
+    }).then((data) => {
       if (!host.isConnected) return;
       storageReady = true;
       setAuto(data.autoFill !== false);
+      if (!modeTouched) {
+        windowMode = normalizeWindowMode(data.windowMode);
+        markWindowMode();
+        const action = loadWindowAction(windowMode);
+        if (action) {
+          concealForOwnWindow();
+          requestWindow(action);
+        }
+      }
       if (data.placed && !userPlaced) {
         userPlaced = true;
         fittedToColumn = true;
         place(Number(data.left) || 12, Number(data.top) || 68, Number(data.width) || 520, Number(data.height) || 640);
       }
-      if (onOrdersPage()) setOpen(true);
+      if (ownWindow()) concealForOwnWindow();
+      else if (onOrdersPage()) setOpen(true);
+      else {
+        open = true;
+        panel.hidden = false;
+        launcher.setAttribute("aria-pressed", "true");
+      }
       if (!userPlaced) dock();
       updateStatus();
     });
+    listenRuntime((message, sender, sendResponse) => {
+      if (!message || typeof message !== "object" || !host.isConnected) return;
+      if (message.type === APPLY_MESSAGE) {
+        onApply(message.box).then(
+          (result) => sendResponse({ ok: true, result }),
+          () => sendResponse({ ok: false, reason: "failed" })
+        );
+        return true;
+      }
+      if (message.type === CONFIG_MESSAGE) {
+        setAuto(message.autoFill !== false);
+        sendResponse({ ok: true });
+        return true;
+      }
+    });
+    listenStorage((changes, area) => {
+      if (area !== "local" || !host.isConnected || !changes) return;
+      if (changes.windowMode) {
+        const next = normalizeWindowMode(changes.windowMode.newValue);
+        if (next !== windowMode) {
+          windowMode = next;
+          modeTouched = true;
+          markWindowMode();
+          if (ownWindow()) concealForOwnWindow();
+          else revealPagePanel();
+        }
+      }
+      if (changes.autoFill && changes.autoFill.newValue !== false !== autoFill) {
+        setAuto(changes.autoFill.newValue !== false);
+      }
+      if (changes.boxCatalog && Array.isArray(changes.boxCatalog.newValue)) {
+        useCatalog(changes.boxCatalog.newValue, { persist: false });
+      }
+    });
     function onKey(event) {
+      if (event.key === "Escape" && menuOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuOpen(false);
+        gearButton.focus({ preventScroll: true });
+        return;
+      }
       if (event.key === "Escape" && open && pathHas(event, "bs-panel")) {
         event.preventDefault();
         setOpen(false);
         return;
       }
       if (pathHas(event, "bs-search")) return;
-      const shortcut = shortcutFromEvent(event);
-      const box2 = shortcut ? boxByShortcut(shortcut) : null;
-      if (!box2) return;
+      const box = boxByShortcut(event, catalog);
+      if (!box) return;
       event.preventDefault();
       event.stopPropagation();
-      onApply(box2);
+      onApply(box);
     }
     function bindMove(handle) {
       handle.addEventListener("pointerdown", (event) => {
         if (event.button !== 0) return;
-        if (event.target.closest("button, input, a, .bs-resize")) return;
+        if (event.target.closest("button, input, a, .bs-resize, .bs-menu, .bs-settings")) return;
         event.preventDefault();
         handle.setPointerCapture(event.pointerId);
         const startX = event.clientX;
@@ -1369,22 +2180,6 @@
       });
     }
   }
-  function describe(box2, result) {
-    const size = formatSize(box2);
-    if (!result || !result.dimsSet && !result.packageSet) {
-      return "Couldn't find the package size fields. Open an order, then try again.";
-    }
-    if (result.verified === false && !result.stale) {
-      const got = result.got || {};
-      const shown = [got.L, got.W, got.H].map((v) => v === null || v === void 0 ? "?" : v).join(" \xD7 ");
-      const pkg = result.packageName || "not set";
-      return `\u26A0 Check this order: package is \u201C${pkg}\u201D, size is ${shown}. Expected ${box2.name} at ${size}.`;
-    }
-    if (result.dimsSet && box2.mismatch) return `Applied saved size ${size}`;
-    if (result.dimsSet && result.packageSet) return `Applied ${box2.name}`;
-    if (result.dimsSet) return `Filled size ${size}`;
-    return `Set package to ${box2.name}`;
-  }
   function pathHas(event, className) {
     return event.composedPath().some((node) => node?.classList?.contains(className));
   }
@@ -1398,6 +2193,22 @@
     if (className) node.className = className;
     if (text != null) node.textContent = text;
     return node;
+  }
+  function gearIcon() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("fill-rule", "evenodd");
+    path.setAttribute(
+      "d",
+      "M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.31-.08.63-.08.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"
+    );
+    svg.append(path);
+    return svg;
   }
   function pin(node, prop, value) {
     node.style.setProperty(prop, value, "important");
@@ -1510,10 +2321,14 @@
       }
     });
   }
-  function storageSet(data) {
+  function storageSet(data, done) {
     try {
-      chrome.storage.local.set(data);
+      chrome.storage.local.set(data, () => {
+        void chrome.runtime.lastError;
+        if (typeof done === "function") done();
+      });
     } catch (error) {
+      if (typeof done === "function") done();
     }
   }
 })();

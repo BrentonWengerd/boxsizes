@@ -1,6 +1,7 @@
 /* Built from src/page-world.js. Run npm run build after editing src. */
 (() => {
   // src/boxes.js
+  var liveCatalog = [];
   function normalizeName(value) {
     return String(value || "").toLowerCase().replace(/×/g, "x").replace(/\s+/g, "").trim();
   }
@@ -11,44 +12,418 @@
     if (left === right) return true;
     return normalizeName(left) === normalizeName(right);
   }
-  function formatSize(box2) {
-    return `${box2.l} \xD7 ${box2.w} \xD7 ${box2.h}`;
+  function formatSize(box) {
+    return `${box.l} \xD7 ${box.w} \xD7 ${box.h}`;
   }
-  function box(name, l, w, h, shortcut, mismatch = false) {
-    return { name, l, w, h, shortcut, mismatch };
+  function cleanBox(box) {
+    if (!box || typeof box !== "object") return null;
+    const name = String(box.name || "").replace(/\s+/g, " ").trim();
+    const l = Number(box.l);
+    const w = Number(box.w);
+    const h = Number(box.h);
+    if (!name || !Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
+    return {
+      name,
+      l,
+      w,
+      h,
+      shortcut: String(box.shortcut || "").replace(/\s+/g, " ").trim()
+    };
   }
-  var BOXES = [
-    box("#0 Mailer", 6, 10, 1, "Ctrl+1"),
-    box("#2 Mailer", 8.5, 12, 2, "Ctrl+2"),
-    box("#5 Mailer", 10.5, 16, 3, "Ctrl+3"),
-    box("10x7x5", 10, 7, 5, "Ctrl+4"),
-    box("12x12x6", 12, 12, 6, "Ctrl+5"),
-    box("12x12x12", 12, 12, 12, "Ctrl+6"),
-    box("12x17x12", 22, 17, 12, "Ctrl+7", true),
-    box("15x15x15", 15, 15, 15, "Ctrl+8"),
-    box("15x15x21", 15, 15, 21, "Ctrl+9"),
-    box("20x20x20", 20, 20, 20, "Ctrl+0"),
-    box("24x6x6", 24, 6, 6, "Ctrl+A"),
-    box("24x12x6", 24, 12, 6, "Ctrl+B"),
-    box("26x12x10", 26, 12, 10, "Ctrl+C"),
-    box("28x12x10", 28, 12, 10, "Ctrl+D"),
-    box("28x19x7", 28, 19, 7, "Ctrl+E"),
-    box("28x20x10", 28, 20, 10, "Ctrl+F"),
-    box("38x8x8", 38, 8, 8, "Ctrl+G"),
-    box("42x16x8", 42, 16, 8, "Ctrl+H"),
-    box("48x8x3", 48, 8, 3, "Ctrl+I"),
-    box("49x8x8", 49, 8, 8, "Ctrl+J"),
-    box("49x12x12", 49, 12, 12, "Ctrl+K"),
-    box("49x16x8", 49, 16, 8, "Ctrl+L"),
-    box("60x4x4", 61, 4.15, 4.15, "Ctrl+M", true),
-    box("60x8x3", 60, 8, 3, "Ctrl+N"),
-    box("60x10x5", 60, 10, 5, "Ctrl+O"),
-    box("60x10x10", 60, 10, 10, "Ctrl+Q"),
-    box("Earth Mat Box", 95, 12, 12, "Ctrl+R"),
-    box("Row Cover Hoop Box", 34, 30, 4, "Ctrl+S")
-  ];
-  function boxByName(name) {
-    return BOXES.find((item) => namesMatch(item.name, name)) || null;
+  function sanitizeCatalog(catalog) {
+    if (!Array.isArray(catalog)) return [];
+    return catalog.map(cleanBox).filter(Boolean);
+  }
+  function setCatalog(catalog) {
+    liveCatalog = sanitizeCatalog(catalog);
+    return liveCatalog;
+  }
+  function boxByName(name, catalog = liveCatalog) {
+    const list = Array.isArray(catalog) ? catalog : liveCatalog;
+    return list.find((item) => namesMatch(item.name, name)) || null;
+  }
+
+  // src/catalog.js
+  var CATALOG_ATTR = "data-boxsizes-catalog";
+  var CATALOG_EVENT = "boxsizes-catalog";
+  var SKIP_WALK = /* @__PURE__ */ new Set([
+    "shipto",
+    "billto",
+    "shipfrom",
+    "ship_to",
+    "bill_to",
+    "ship_from",
+    "shippingaddress",
+    "billingaddress",
+    "address",
+    "addresses",
+    "customer",
+    "recipient",
+    "buyer",
+    "phone",
+    "phones",
+    "email",
+    "orderitems",
+    "lineitems",
+    "items",
+    "products",
+    "weight",
+    "weights"
+  ]);
+  var BLOCKED_KEYS = /* @__PURE__ */ new Set([
+    "phone",
+    "phonenumber",
+    "mobile",
+    "email",
+    "emailaddress",
+    "customeremail",
+    "street",
+    "street1",
+    "street2",
+    "address1",
+    "address2",
+    "shipto",
+    "billto",
+    "shippingaddress",
+    "billingaddress",
+    "sku",
+    "productsku",
+    "quantity",
+    "qty",
+    "unitprice",
+    "orderitemid",
+    "trackingnumber",
+    "insuredvalue",
+    "shipmentid",
+    "orderid",
+    "ordernumber",
+    "items",
+    "lineitems",
+    "orderitems"
+  ]);
+  function field(obj, names) {
+    if (!obj || typeof obj !== "object") return void 0;
+    const wanted = new Set(names.map((name) => name.toLowerCase()));
+    for (const key of Object.keys(obj)) {
+      if (wanted.has(key.toLowerCase())) return obj[key];
+    }
+    return void 0;
+  }
+  function asInches(value) {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      if ("value" in value || "amount" in value || "inches" in value) {
+        value = value.value ?? value.amount ?? value.inches;
+      }
+    }
+    if (typeof value === "string") value = value.replace(/,/g, "").trim();
+    if (value === "" || value == null || typeof value === "boolean" || typeof value === "object") return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return n;
+  }
+  function readName(obj) {
+    const value = field(obj, ["name", "packageName", "packageTypeName", "displayName"]);
+    if (typeof value !== "string") return "";
+    const name = value.replace(/\s+/g, " ").trim();
+    if (!name || name.length > 80) return "";
+    return name;
+  }
+  function readHotkey(obj) {
+    const value = field(obj, ["hotkey", "shortcut", "hotKey"]);
+    if (typeof value !== "string") return "";
+    return value.replace(/\s+/g, " ").trim();
+  }
+  function readDimensions(obj, depth = 0) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) || depth > 2) return null;
+    const direct = {
+      l: asInches(field(obj, ["length", "l"])),
+      w: asInches(field(obj, ["width", "w"])),
+      h: asInches(field(obj, ["height", "h"]))
+    };
+    if (direct.l != null && direct.w != null && direct.h != null) return direct;
+    if (depth > 0) return null;
+    const nested = field(obj, ["dimensions", "dimension", "size"]);
+    if (Array.isArray(nested) && nested.length >= 3) {
+      const dims = { l: asInches(nested[0]), w: asInches(nested[1]), h: asInches(nested[2]) };
+      if (dims.l != null && dims.w != null && dims.h != null) return dims;
+    }
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) return readDimensions(nested, depth + 1);
+    return null;
+  }
+  function positiveWeight(obj) {
+    const weight = field(obj, ["weight", "weightOz", "weightLb"]);
+    if (weight == null || weight === "" || weight === 0 || weight === "0") return false;
+    if (typeof weight === "number") return weight > 0;
+    if (typeof weight === "string") {
+      const n = Number(weight);
+      return Number.isFinite(n) && n > 0;
+    }
+    if (typeof weight === "object") {
+      const value = field(weight, ["value", "weight", "pounds", "lb", "ounces", "oz"]);
+      if (value == null || value === "" || value === 0 || value === "0") return false;
+      const n = Number(value);
+      return !Number.isFinite(n) || n > 0;
+    }
+    return false;
+  }
+  function blockedRecord(obj) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return true;
+    for (const key of Object.keys(obj)) {
+      if (BLOCKED_KEYS.has(key.toLowerCase())) return true;
+    }
+    return positiveWeight(obj);
+  }
+  function readPackageType(obj) {
+    if (blockedRecord(obj)) return null;
+    const name = readName(obj);
+    const dims = readDimensions(obj);
+    if (!name || !dims) return null;
+    return { name, l: dims.l, w: dims.w, h: dims.h };
+  }
+  function readPreset(obj) {
+    if (blockedRecord(obj)) return null;
+    const name = readName(obj);
+    const shortcut = readHotkey(obj);
+    if (!name || !shortcut) return null;
+    return { name, shortcut };
+  }
+  function walk(node, visit, depth) {
+    if (node == null || depth > 14) return;
+    if (Array.isArray(node)) {
+      visit(node);
+      const count = Math.min(node.length, 400);
+      for (let i = 0; i < count; i += 1) walk(node[i], visit, depth + 1);
+      return;
+    }
+    if (typeof node !== "object") return;
+    for (const key of Object.keys(node)) {
+      if (SKIP_WALK.has(key.toLowerCase())) continue;
+      walk(node[key], visit, depth + 1);
+    }
+  }
+  function isCatalogList(matches, objects) {
+    if (!matches.length) return false;
+    if (matches.length === objects.length) return true;
+    return matches.length >= 2 && matches.length * 2 >= objects.length;
+  }
+  function takeBest(lists) {
+    let best = [];
+    for (const list of lists) {
+      if (list.length > best.length) best = list;
+    }
+    return best;
+  }
+  function dedupePackages(list) {
+    const map = /* @__PURE__ */ new Map();
+    for (const item of list || []) {
+      const key = normalizeName(item && item.name);
+      if (!key) continue;
+      map.set(key, { name: item.name, l: item.l, w: item.w, h: item.h });
+    }
+    return [...map.values()];
+  }
+  function mergePresets(existing, incoming) {
+    const map = /* @__PURE__ */ new Map();
+    for (const item of existing || []) {
+      const key = normalizeName(item && item.name);
+      if (!key) continue;
+      map.set(key, {
+        name: String(item.name || "").trim(),
+        shortcut: String(item.shortcut || "").trim()
+      });
+    }
+    for (const item of incoming || []) {
+      const name = String(item && item.name || "").trim();
+      const key = normalizeName(name);
+      if (!key) continue;
+      const shortcut = String(item && (item.shortcut || item.hotkey) || "").trim();
+      const prev = map.get(key);
+      map.set(key, {
+        name: name || prev && prev.name || "",
+        shortcut: shortcut || prev && prev.shortcut || ""
+      });
+    }
+    return [...map.values()];
+  }
+  function dedupePresets(list) {
+    return mergePresets([], list);
+  }
+  function extractCatalogParts(data) {
+    const packageLists = [];
+    const presetLists = [];
+    if (!data || typeof data !== "object") return { packages: [], presets: [] };
+    walk(data, (node) => {
+      if (!Array.isArray(node) || !node.length) return;
+      const objects = [];
+      for (const item of node) {
+        if (item && typeof item === "object" && !Array.isArray(item)) objects.push(item);
+      }
+      if (!objects.length) return;
+      const packages = [];
+      const presets = [];
+      for (const obj of objects) {
+        const pkg = readPackageType(obj);
+        const preset = readPreset(obj);
+        if (pkg) packages.push(pkg);
+        if (preset) presets.push(preset);
+      }
+      if (isCatalogList(packages, objects)) packageLists.push(packages);
+      if (isCatalogList(presets, objects)) presetLists.push(presets);
+    }, 0);
+    if (!packageLists.length) {
+      const lone = lonePackage(data);
+      if (lone) packageLists.push([lone]);
+    }
+    if (!presetLists.length) {
+      const lone = lonePreset(data);
+      if (lone) presetLists.push([lone]);
+    }
+    return {
+      packages: dedupePackages(takeBest(packageLists)),
+      presets: dedupePresets(takeBest(presetLists))
+    };
+  }
+  function lonePackage(data) {
+    const direct = readPackageType(data);
+    if (direct) return direct;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    for (const value of Object.values(data)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const pkg = readPackageType(value);
+      if (pkg) return pkg;
+    }
+    return null;
+  }
+  function lonePreset(data) {
+    const direct = readPreset(data);
+    if (direct) return direct;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    for (const value of Object.values(data)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const preset = readPreset(value);
+      if (preset) return preset;
+    }
+    return null;
+  }
+  function joinCatalog(packageTypes, presets) {
+    const hotkeys = /* @__PURE__ */ new Map();
+    for (const preset of presets || []) {
+      const key = normalizeName(preset && preset.name);
+      const shortcut = String(preset && (preset.shortcut || preset.hotkey) || "").trim();
+      if (!key || !shortcut) continue;
+      hotkeys.set(key, shortcut);
+    }
+    const seen = /* @__PURE__ */ new Set();
+    const cards = [];
+    for (const pkg of packageTypes || []) {
+      const name = String(pkg && pkg.name || "").trim();
+      const key = normalizeName(name);
+      const l = Number(pkg && pkg.l);
+      const w = Number(pkg && pkg.w);
+      const h = Number(pkg && pkg.h);
+      if (!key || seen.has(key) || !Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+      seen.add(key);
+      cards.push({ name, l, w, h, shortcut: hotkeys.get(key) || "" });
+    }
+    return cards;
+  }
+  function sameList(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  function upsertPackage(list, item) {
+    const key = normalizeName(item.name);
+    let found = false;
+    const next = list.map((current) => {
+      if (normalizeName(current.name) !== key) return current;
+      found = true;
+      return item;
+    });
+    if (!found) next.push(item);
+    return next;
+  }
+  function createCatalogStore() {
+    let packageTypes = [];
+    let presets = [];
+    let domPresets = [];
+    function current() {
+      return joinCatalog(packageTypes, mergePresets(presets, domPresets));
+    }
+    function notePayload(data) {
+      const found = extractCatalogParts(data);
+      let changed = false;
+      if (found.packages.length >= 2 || found.packages.length === 1 && packageTypes.length === 0) {
+        const next = dedupePackages(found.packages);
+        if (!sameList(next, packageTypes)) {
+          packageTypes = next;
+          changed = true;
+        }
+      } else if (found.packages.length === 1) {
+        const next = upsertPackage(packageTypes, found.packages[0]);
+        if (!sameList(next, packageTypes)) {
+          packageTypes = next;
+          changed = true;
+        }
+      }
+      if (found.presets.length >= 2 || found.presets.length === 1 && presets.length === 0) {
+        const next = dedupePresets(found.presets);
+        if (!sameList(next, presets)) {
+          presets = next;
+          changed = true;
+        }
+      } else if (found.presets.length === 1) {
+        const next = mergePresets(presets, found.presets);
+        if (!sameList(next, presets)) {
+          presets = next;
+          changed = true;
+        }
+      }
+      return { changed, catalog: current() };
+    }
+    function noteDomPresets(rows) {
+      if (!rows || !rows.length) return { changed: false, catalog: current() };
+      const next = mergePresets(domPresets, rows);
+      const changed = !sameList(next, domPresets);
+      if (changed) domPresets = next;
+      return { changed, catalog: current() };
+    }
+    return { notePayload, noteDomPresets, catalog: current };
+  }
+  function cellText(el) {
+    return String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+  }
+  function rowCells(row) {
+    const direct = [...row.children].filter((el) => {
+      const tag = el.tagName;
+      const role = (el.getAttribute("role") || "").toLowerCase();
+      return tag === "TD" || tag === "TH" || role === "cell" || role === "gridcell" || role === "columnheader";
+    });
+    if (direct.length) return direct;
+    return [...row.querySelectorAll("td, [role='cell'], [role='gridcell']")];
+  }
+  function readPresetRows(doc) {
+    if (!doc || typeof doc.querySelectorAll !== "function") return [];
+    const tables = doc.querySelectorAll("table, [role='table'], [role='grid']");
+    const rows = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const table of tables) {
+      const headers = [...table.querySelectorAll("th, [role='columnheader']")].map((el) => cellText(el).toLowerCase());
+      const nameIdx = headers.findIndex((header) => header === "name");
+      const hotIdx = headers.findIndex((header) => header === "hotkey" || header === "shortcut");
+      if (nameIdx < 0 || hotIdx < 0) continue;
+      for (const row of table.querySelectorAll("tr, [role='row']")) {
+        if (row.querySelector("th, [role='columnheader']")) continue;
+        const cells = rowCells(row);
+        if (cells.length <= Math.max(nameIdx, hotIdx)) continue;
+        const name = cellText(cells[nameIdx]);
+        const shortcut = cellText(cells[hotIdx]);
+        if (!name || /^name$/i.test(name)) continue;
+        const key = normalizeName(name);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        rows.push({ name, shortcut });
+      }
+    }
+    return rows;
   }
 
   // src/sites.js
@@ -69,6 +444,66 @@
   }
   function hostAllowed(hostname) {
     return hostMatches(hostname, SITES);
+  }
+
+  // src/ship-rules.js
+  var UPS_ACCOUNT = "UPS . 01";
+  var SERVICE = {
+    ground: "UPS\xAE Ground",
+    saver: "UPS Ground Saver\xAE 1 lb or Greater"
+  };
+  var KEEP_SERVICE = ["#0 Mailer", "#2 Mailer", "#5 Mailer"];
+  var WEIGHT_SPLIT = {
+    "15x15x15": 14,
+    "24x12x6": 9
+  };
+  var SUREPOST_MAX_LB = 9;
+  var GROUND_MIN_LB = 16;
+  function sides(box) {
+    return [Number(box.l), Number(box.w), Number(box.h)].sort((a, b) => b - a);
+  }
+  function fitsInCube(box, edge = 12) {
+    return sides(box).every((side) => Number.isFinite(side) && side <= edge + 1e-9);
+  }
+  var CHANGE_REQUESTED = ["Best Way", "US Mail"];
+  function requestedAllowed(requested) {
+    const text = String(requested || "").trim();
+    return CHANGE_REQUESTED.some((name) => namesMatch(name, text));
+  }
+  function round(n) {
+    return Math.round(n * 100) / 100;
+  }
+  function serviceForBox(box, { weightLb = null, requested = "" } = {}) {
+    if (!box) return { service: "", reason: "no box" };
+    if (!requestedAllowed(requested)) {
+      const text = String(requested || "").trim();
+      return {
+        service: "",
+        reason: text ? `requested \u201C${text}\u201D keeps its service` : "requested ship via not found"
+      };
+    }
+    if (KEEP_SERVICE.some((name) => namesMatch(name, box.name))) {
+      return { service: "", reason: "mailer stays USPS" };
+    }
+    const weight = typeof weightLb === "number" && Number.isFinite(weightLb) ? weightLb : null;
+    if (weight === null || weight <= 0) {
+      return { service: "", needsWeight: true, reason: "enter the weight, then pick the box again" };
+    }
+    if (weight < 1) {
+      return { service: "", reason: "under 1 lb stays USPS" };
+    }
+    if (weight >= GROUND_MIN_LB) {
+      return { service: SERVICE.ground, reason: `${round(weight)} lb goes UPS Ground` };
+    }
+    const split = Object.entries(WEIGHT_SPLIT).find(([name]) => namesMatch(name, box.name));
+    if (split) {
+      const limit = split[1];
+      return weight <= limit ? { service: SERVICE.saver, reason: `${box.name} at ${round(weight)} lb (SurePost up to ${limit} lb)` } : { service: SERVICE.ground, reason: `${box.name} at ${round(weight)} lb (over ${limit} lb)` };
+    }
+    if (fitsInCube(box)) {
+      return weight <= SUREPOST_MAX_LB ? { service: SERVICE.saver, reason: "fits in 12 \xD7 12 \xD7 12, 1\u20139 lb" } : { service: SERVICE.ground, reason: "fits in 12 \xD7 12 \xD7 12, over 9 lb" };
+    }
+    return { service: SERVICE.ground, reason: "larger than 12 \xD7 12 \xD7 12" };
   }
 
   // src/fill.js
@@ -268,6 +703,12 @@
       const inputs = editableInputs(parent).filter((input) => !label.contains(input));
       if (inputs.length === 1) return inputs[0];
     }
+    let prev = label.previousElementSibling;
+    for (let i = 0; i < 3 && prev; i += 1, prev = prev.previousElementSibling) {
+      if (isEditableField(prev) && !looksLikeWeight(prev)) return prev;
+      const inner = editableInputs(prev);
+      if (inner.length === 1 && !looksLikeWeight(inner[0])) return inner[0];
+    }
     let sib = label.nextElementSibling;
     for (let i = 0; i < 3 && sib; i += 1, sib = sib.nextElementSibling) {
       if (isEditableField(sib)) return sib;
@@ -293,11 +734,54 @@
     }
     return null;
   }
+  function formScopes(doc) {
+    const scopes = [];
+    for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+      if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+      let node = holder.parentElement;
+      for (let steps = 0; node && steps < 14; steps += 1, node = node.parentElement) {
+        if (node.querySelector?.('input[aria-label*="length" i]')) {
+          if (!scopes.includes(node)) scopes.push(node);
+          break;
+        }
+      }
+    }
+    return scopes;
+  }
+  function onTop(doc, scope) {
+    const view = doc.defaultView;
+    if (!view || typeof doc.elementsFromPoint !== "function") return false;
+    const rect = scope.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return false;
+    const clampX = (x) => Math.min(view.innerWidth - 2, Math.max(1, x));
+    const clampY = (y) => Math.min(view.innerHeight - 2, Math.max(1, y));
+    const points = [
+      [rect.left + rect.width / 2, rect.top + Math.min(rect.height / 2, 60)],
+      [rect.left + 20, rect.top + 20],
+      [rect.right - 20, rect.top + 20]
+    ];
+    return points.some(([x, y]) => {
+      const hit = doc.elementsFromPoint(clampX(x), clampY(y)).find((el) => el.id !== "boxsizes-root" && !el.closest?.("#boxsizes-root"));
+      return Boolean(hit && scope.contains(hit));
+    });
+  }
+  function activeScope(doc) {
+    const scopes = formScopes(doc);
+    if (scopes.length <= 1) return scopes[0] || null;
+    for (const scope of scopes.slice().reverse()) {
+      if (onTop(doc, scope)) return scope;
+    }
+    return scopes[scopes.length - 1];
+  }
+  function searchRoot(doc) {
+    return activeScope(doc) || doc;
+  }
   function findSizeByAttribute(doc) {
+    const root = searchRoot(doc);
     const fields = {
-      L: firstMatch(doc, LENGTH_SELECTORS),
-      W: firstMatch(doc, WIDTH_SELECTORS),
-      H: firstMatch(doc, HEIGHT_SELECTORS)
+      L: firstMatch(root, LENGTH_SELECTORS),
+      W: firstMatch(root, WIDTH_SELECTORS),
+      H: firstMatch(root, HEIGHT_SELECTORS)
     };
     return clustered(fields) ? fields : null;
   }
@@ -351,7 +835,89 @@
     }
     return null;
   }
+  function packageDialog(doc) {
+    const markers = findTextElements(doc, /^save packages$/i).filter((el) => !isHidden(el) && !el.closest?.("#boxsizes-root"));
+    for (const marker of markers) {
+      let node = marker.parentElement;
+      for (let steps = 0; node && node !== doc.body && steps < 20; steps += 1, node = node.parentElement) {
+        const hasAdd = findTextElements(doc, /^add package$/i).some((el) => node.contains(el));
+        const hasPackage = findTextElements(doc, /^package \d+$/i).some((el) => node.contains(el));
+        if (hasAdd && hasPackage) return node;
+      }
+    }
+    return null;
+  }
+  function packageCards(dialog) {
+    const titles = findTextElements(dialog.ownerDocument, /^package \d+$/i).filter((el) => dialog.contains(el) && !isHidden(el));
+    const byNumber = /* @__PURE__ */ new Map();
+    for (const title of titles) {
+      const n = Number((title.textContent || "").match(/\d+/)?.[0]);
+      if (!n || byNumber.has(n)) continue;
+      let node = title.parentElement;
+      for (let steps = 0; node && node !== dialog && steps < 10; steps += 1, node = node.parentElement) {
+        const edit = deepQueryAll(node, "button, a").find((el) => /^edit$/i.test((el.textContent || "").trim()) && !isHidden(el));
+        if (!edit) continue;
+        byNumber.set(n, { n, edit });
+        break;
+      }
+    }
+    return [...byNumber.values()].sort((a, b) => a.n - b.n);
+  }
+  function sizeInputsWithin(root) {
+    const doc = root.ownerDocument;
+    const sizeLabel = findTextElements(doc, SIZE_RE).find((el) => root.contains(el) && !isHidden(el));
+    const fields = { L: null, W: null, H: null };
+    for (const key of ["L", "W", "H"]) {
+      let best = null;
+      let bestScore = Infinity;
+      for (const label of findTextElements(doc, LETTER[key])) {
+        if (!root.contains(label) || isHidden(label)) continue;
+        const input = inputForLabel(label);
+        if (!input || !root.contains(input) || looksLikeWeight(input)) continue;
+        let score = 0;
+        if (hasLayout(label) && hasLayout(input)) score += distance(label, input);
+        if (sizeLabel && hasLayout(label) && hasLayout(sizeLabel)) score += distance(label, sizeLabel);
+        if (score < bestScore) {
+          bestScore = score;
+          best = input;
+        }
+      }
+      fields[key] = best;
+    }
+    if (distinctFields(fields)) return fields;
+    const byAttr = {
+      L: firstMatch(root, LENGTH_SELECTORS),
+      W: firstMatch(root, WIDTH_SELECTORS),
+      H: firstMatch(root, HEIGHT_SELECTORS)
+    };
+    return clustered(byAttr) ? byAttr : null;
+  }
+  async function focusAddedPackage(doc) {
+    const dialog = packageDialog(doc);
+    if (!dialog) return false;
+    if (sizeInputsWithin(dialog)) return true;
+    const cards = packageCards(dialog);
+    if (!cards.length) return false;
+    activate(cards[cards.length - 1].edit);
+    for (let tries = 0; tries < 10 && !sizeInputsWithin(dialog); tries += 1) {
+      await delay(80);
+    }
+    return Boolean(sizeInputsWithin(dialog));
+  }
+  function saveAddedPackage(doc) {
+    const dialog = packageDialog(doc);
+    if (!dialog) return;
+    const save = deepQueryAll(dialog, "button, a").find((el) => {
+      return /^save$/i.test((el.textContent || "").trim()) && !isHidden(el);
+    });
+    if (save) activate(save);
+  }
   function findSizeInputs(doc) {
+    const dialog = packageDialog(doc);
+    if (dialog) {
+      const added = sizeInputsWithin(dialog);
+      if (added) return { ...added, how: "dialog" };
+    }
     const byAttr = findSizeByAttribute(doc);
     if (byAttr) return { ...byAttr, how: "attribute" };
     const byLetter = findSizeByLetter(doc);
@@ -415,7 +981,8 @@
     return best;
   }
   function packageByAria(doc, sizeSet) {
-    for (const holder of deepQueryAll(doc, '[aria-label="package" i]')) {
+    const root = searchRoot(doc);
+    for (const holder of deepQueryAll(root, '[aria-label="package" i]')) {
       if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
       if (isPackageControl(holder) && !sizeSet.has(holder)) return holder;
       const inner = deepQueryAll(holder, 'select, [role="combobox"], button').find((el) => isPackageControl(el) && !sizeSet.has(el));
@@ -479,9 +1046,9 @@
   function sameDim(actual, expected) {
     return actual !== null && Math.abs(actual - Number(expected)) < 1e-3;
   }
-  function dimensionsMatch(doc, box2) {
+  function dimensionsMatch(doc, box) {
     const got = readDimensionValues(doc);
-    return sameDim(got.L, box2.l) && sameDim(got.W, box2.w) && sameDim(got.H, box2.h);
+    return sameDim(got.L, box.l) && sameDim(got.W, box.w) && sameDim(got.H, box.h);
   }
   function setNativeValue(el, value) {
     const view = viewOf(el);
@@ -527,16 +1094,72 @@
     if (focus && typeof el.blur === "function") el.blur();
     return true;
   }
-  function fillDimensions(doc, box2, { focus = false } = {}) {
+  function stageDimensions(size, box) {
+    setNativeValue(size.W, dimText(box.w));
+    setNativeValue(size.H, dimText(box.h));
+    setNativeValue(size.L, dimText(box.l));
+  }
+  function dimensionMismatches(size, box) {
+    if (!size || !size.L || !size.W || !size.H) return ["W", "H", "L"];
+    const want = { L: box.l, W: box.w, H: box.h };
+    return ["W", "H", "L"].filter((key) => !sameDim(parseDim(size[key].value), want[key]));
+  }
+  var fillTicket = 0;
+  function fillDimensions(doc, box, { focus = false } = {}) {
     const size = findSizeInputs(doc);
-    const plan = [
-      [size.L, box2.l],
-      [size.W, box2.w],
-      [size.H, box2.h]
-    ];
-    if (plan.some(([el]) => !el)) return false;
-    for (const [el, value] of plan) writeControlValue(el, dimText(value), { focus });
+    if (!size.L || !size.W || !size.H) return false;
+    const ticket = ++fillTicket;
+    stageDimensions(size, box);
+    dispatchInput(size.W);
+    dispatchInput(size.H);
+    dispatchInput(size.L);
+    stageDimensions(size, box);
+    if (focus && typeof size.L.blur === "function") size.L.blur();
+    repairDimensions(doc, box, ticket);
     return true;
+  }
+  function repairDimensions(doc, box, ticket) {
+    delay(40).then(() => {
+      if (ticket !== fillTicket) return;
+      const size = findSizeInputs(doc);
+      const bad = dimensionMismatches(size, box);
+      if (!size.L || !size.W || !size.H || !bad.length) return;
+      stageDimensions(size, box);
+      for (const key of bad) dispatchInput(size[key]);
+      stageDimensions(size, box);
+      const later = doc.defaultView && doc.defaultView.queueMicrotask ? doc.defaultView.queueMicrotask.bind(doc.defaultView) : queueMicrotask;
+      later(() => {
+        if (ticket !== fillTicket) return;
+        const latest = findSizeInputs(doc);
+        if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+          stageDimensions(latest, box);
+        }
+      });
+      return delay(40);
+    }).then(() => {
+      if (ticket !== fillTicket) return;
+      const latest = findSizeInputs(doc);
+      if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+        stageDimensions(latest, box);
+      }
+    }).catch(() => {
+    });
+  }
+  async function settleDimensions(doc, box) {
+    const generation = applyGeneration;
+    const size = findSizeInputs(doc);
+    if (!size.L || !size.W || !size.H) return;
+    const bad = dimensionMismatches(size, box);
+    if (!bad.length) return;
+    stageDimensions(size, box);
+    for (const key of bad) dispatchInput(size[key]);
+    stageDimensions(size, box);
+    await delay(50);
+    if (generation !== applyGeneration) return;
+    const latest = findSizeInputs(doc);
+    if (latest.L && latest.W && latest.H && dimensionMismatches(latest, box).length) {
+      stageDimensions(latest, box);
+    }
   }
   function textLines(el) {
     const raw = (el.innerText || el.textContent || "").trim();
@@ -648,28 +1271,179 @@
     pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
     return false;
   }
-  function sanitizeBox(box2) {
-    if (!box2) return null;
-    const l = Number(box2.l);
-    const w = Number(box2.w);
-    const h = Number(box2.h);
-    const name = String(box2.name || "").trim();
+  function sanitizeBox(box) {
+    if (!box) return null;
+    const l = Number(box.l);
+    const w = Number(box.w);
+    const h = Number(box.h);
+    const name = String(box.name || "").trim();
     if (!name || !Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
-    return { name, l, w, h, mismatch: Boolean(box2.mismatch), shortcut: box2.shortcut || "" };
+    return { name, l, w, h, shortcut: box.shortcut || "" };
+  }
+  function inputBesideLabel(root, idPattern, textPattern) {
+    const labels = deepQueryAll(root, "label").filter((label) => {
+      return idPattern.test(label.id || "") || textPattern.test((label.textContent || "").trim());
+    });
+    for (const label of labels) {
+      let node = label.parentElement;
+      for (let steps = 0; node && steps < 3; steps += 1, node = node.parentElement) {
+        const input = node.querySelector?.("input");
+        if (input && !isHidden(input)) return input;
+      }
+    }
+    return null;
+  }
+  function readWeightLb(doc) {
+    const root = searchRoot(doc);
+    const lbInput = inputBesideLabel(root, /^pounds?$/i, /^\(?lbs?\)?$/i);
+    const ozInput = inputBesideLabel(root, /^ounces?$/i, /^\(?oz\)?$/i);
+    if (!lbInput && !ozInput) return null;
+    const lb = parseDim(lbInput?.value) || 0;
+    const oz = parseDim(ozInput?.value) || 0;
+    return lb + oz / 16;
+  }
+  function readRequested(doc) {
+    const root = searchRoot(doc);
+    const label = deepQueryAll(root, "div, span, label, dt, th").find((el) => el.childElementCount === 0 && /^requested$/i.test((el.textContent || "").trim()) && !isHidden(el));
+    if (!label) return "";
+    const holder = label.nextElementSibling || label.parentElement?.nextElementSibling;
+    if (!holder) return "";
+    const leaf = deepQueryAll(holder, "*").find((el) => {
+      const text2 = (el.textContent || "").trim();
+      return el.childElementCount === 0 && text2 && !/^\(?(un)?mapped\)?$/i.test(text2) && !/^browse rates$/i.test(text2);
+    });
+    const text = leaf ? leaf.textContent : holder.textContent;
+    return String(text || "").replace(/\((un)?mapped\)/gi, "").replace(/browse rates/gi, "").replace(/\s+/g, " ").trim();
+  }
+  function findServiceControl(doc) {
+    const root = searchRoot(doc);
+    for (const holder of deepQueryAll(root, '[aria-label="service" i]')) {
+      if (holder.closest?.("#boxsizes-root") || isHidden(holder)) continue;
+      if (isPackageControl(holder)) return holder;
+      const inner = deepQueryAll(holder, 'select, [role="combobox"], button, input').find((el) => isPackageControl(el));
+      if (inner) return inner;
+    }
+    return null;
+  }
+  function readServiceName(doc) {
+    return readControlText(findServiceControl(doc));
+  }
+  function findServiceOption(doc, service, account) {
+    const menus = deepQueryAll(doc, MENU_SELECTOR).filter((el) => !el.closest?.("#boxsizes-root"));
+    const candidates = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const menu of menus) {
+      for (const button of deepQueryAll(menu, "button, [role='option'], li")) {
+        if (seen.has(button)) continue;
+        seen.add(button);
+        if (isHidden(button) || !namesMatch((button.textContent || "").trim(), service)) continue;
+        let group = button.parentElement;
+        let heading = "";
+        for (let steps = 0; group && steps < 4; steps += 1, group = group.parentElement) {
+          const head = Array.from(group.querySelectorAll("*")).find((el) => {
+            return el.childElementCount === 0 && !el.closest("button") && (el.textContent || "").trim();
+          });
+          if (head) {
+            heading = (head.textContent || "").replace(/\s+/g, " ").trim();
+            break;
+          }
+        }
+        candidates.push({ button, heading });
+      }
+    }
+    const usable = candidates.filter((item) => !/do not use/i.test(item.heading));
+    const wanted = usable.find((item) => item.heading.toLowerCase().includes(String(account).toLowerCase()));
+    return wanted ? wanted.button : null;
+  }
+  async function chooseService(doc, service, account = UPS_ACCOUNT) {
+    const control = findServiceControl(doc);
+    if (!control) return false;
+    if (namesMatch(readControlText(control), service)) return true;
+    if (control.tagName === "INPUT" || control.tagName === "TEXTAREA") {
+      activate(control);
+      await delay(160);
+      writeControlValue(control, service, { focus: true });
+    } else {
+      activate(control);
+    }
+    let option = null;
+    for (let tries = 0; tries < 10 && !option; tries += 1) {
+      await delay(150);
+      option = findServiceOption(doc, service, account);
+    }
+    if (!option) {
+      pressKey(doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : control, "Escape");
+      return false;
+    }
+    activate(option);
+    await delay(350);
+    const after = readServiceName(doc);
+    return after ? namesMatch(after, service) : true;
+  }
+  async function applyService(doc, box) {
+    const safe = sanitizeBox(box);
+    if (!safe) return { wanted: "", reason: "no box", needsWeight: false, set: false };
+    const decision = serviceForBox(safe, { weightLb: readWeightLb(doc), requested: readRequested(doc) });
+    const result = {
+      wanted: decision.service,
+      reason: decision.reason,
+      needsWeight: Boolean(decision.needsWeight),
+      set: false
+    };
+    if (!decision.service) return result;
+    try {
+      result.set = await chooseService(doc, decision.service);
+    } catch (error) {
+      result.set = false;
+    }
+    result.now = readServiceName(doc);
+    return result;
   }
   var applyGeneration = 0;
-  function checkApplied(doc, box2) {
+  function checkApplied(doc, box) {
     const packageName = readPackageName(doc);
     const got = readDimensionValues(doc);
-    const packageOk = namesMatch(packageName, box2.name);
-    const dimsOk = sameDim(got.L, box2.l) && sameDim(got.W, box2.w) && sameDim(got.H, box2.h);
+    const packageOk = namesMatch(packageName, box.name);
+    const dimsOk = sameDim(got.L, box.l) && sameDim(got.W, box.w) && sameDim(got.H, box.h);
     return { packageOk, dimsOk, packageName, got };
   }
-  async function applyBox(doc, box2, { focus = true } = {}) {
-    const safe = sanitizeBox(box2);
+  async function applyBox(doc, box, { focus = true, setService = true } = {}) {
+    const safe = sanitizeBox(box);
     if (!safe) return { packageSet: false, dimsSet: false, verified: false };
     const generation = ++applyGeneration;
     const stale = (packageSet2, dimsSet2) => ({ packageSet: packageSet2, dimsSet: dimsSet2, verified: false, stale: true });
+    const addedPackage = await focusAddedPackage(doc);
+    if (generation !== applyGeneration) return stale(false, false);
+    if (addedPackage) {
+      let dimsSet2 = false;
+      let got = { L: null, W: null, H: null };
+      for (let pass = 0; pass < 2; pass += 1) {
+        dimsSet2 = fillDimensions(doc, safe, { focus }) || dimsSet2;
+        await delay(pass === 0 ? 120 : 200);
+        if (generation !== applyGeneration) return stale(true, dimsSet2);
+        got = readDimensionValues(doc);
+        if (sameDim(got.L, safe.l) && sameDim(got.W, safe.w) && sameDim(got.H, safe.h)) break;
+      }
+      if (!sameDim(got.L, safe.l) || !sameDim(got.W, safe.w) || !sameDim(got.H, safe.h)) {
+        await settleDimensions(doc, safe);
+        if (generation !== applyGeneration) return stale(true, dimsSet2);
+        got = readDimensionValues(doc);
+      }
+      const dimsOk = sameDim(got.L, safe.l) && sameDim(got.W, safe.w) && sameDim(got.H, safe.h);
+      if (dimsOk) saveAddedPackage(doc);
+      const result2 = {
+        packageSet: true,
+        dimsSet: dimsOk,
+        verified: dimsOk,
+        packageName: safe.name,
+        got
+      };
+      if (setService && result2.verified) {
+        result2.service = await applyService(doc, safe);
+        if (generation !== applyGeneration) return { ...result2, stale: true };
+      }
+      return result2;
+    }
     let packageSet = namesMatch(readPackageName(doc), safe.name);
     if (!packageSet) {
       try {
@@ -690,13 +1464,23 @@
       check = checkApplied(doc, safe);
       if (check.dimsOk) break;
     }
-    return {
+    if (check && !check.dimsOk) {
+      await settleDimensions(doc, safe);
+      if (generation !== applyGeneration) return stale(packageSet, dimsSet);
+      check = checkApplied(doc, safe);
+    }
+    const result = {
       packageSet: check.packageOk,
       dimsSet,
       verified: check.packageOk && check.dimsOk,
       packageName: check.packageName,
       got: check.got
     };
+    if (setService && result.verified) {
+      result.service = await applyService(doc, safe);
+      if (generation !== applyGeneration) return { ...result, stale: true };
+    }
+    return result;
   }
 
   // src/page-world.js
@@ -731,6 +1515,118 @@
     let retryTimer = 0;
     let chain = Promise.resolve();
     let armUntil = 0;
+    const catalogStore = createCatalogStore();
+    let unwatchNetwork = function unwatchIdle() {
+    };
+    let domTimer = 0;
+    let domObserver = null;
+    function publishCatalog(catalog) {
+      setCatalog(catalog);
+      const json = JSON.stringify(catalog);
+      if (document.documentElement.getAttribute(CATALOG_ATTR) !== json) {
+        document.documentElement.setAttribute(CATALOG_ATTR, json);
+      }
+      try {
+        const event = new CustomEvent(CATALOG_EVENT, { detail: catalog });
+        document.dispatchEvent(event);
+        window.dispatchEvent(new CustomEvent(CATALOG_EVENT, { detail: catalog }));
+      } catch (error) {
+      }
+    }
+    function ingestData(data) {
+      const result = catalogStore.notePayload(data);
+      if (!result.changed) return;
+      debug("catalog", result.catalog.length);
+      publishCatalog(result.catalog);
+    }
+    function ingestText(text) {
+      if (typeof text !== "string" || text.length > 25e5) return;
+      const start = text.trimStart()[0];
+      if (start !== "{" && start !== "[") return;
+      try {
+        ingestData(JSON.parse(text));
+      } catch (error) {
+      }
+    }
+    function observeResponse(response) {
+      try {
+        if (!response || typeof response.clone !== "function") return;
+        const headers = response.headers;
+        const type = headers && typeof headers.get === "function" ? headers.get("content-type") || "" : "";
+        if (type && !/json|text\/plain|graphql/i.test(type)) return;
+        response.clone().text().then(ingestText).catch(() => {
+        });
+      } catch (error) {
+      }
+    }
+    function onXhrLoad() {
+      try {
+        if (this.responseType === "json") {
+          if (this.response) ingestData(this.response);
+          return;
+        }
+        if (this.responseType && this.responseType !== "text") return;
+        ingestText(this.responseText);
+      } catch (error) {
+      }
+    }
+    function watchNetwork() {
+      const originalFetch = window.fetch;
+      if (typeof originalFetch === "function") {
+        window.fetch = function boxsizesFetch(input, init) {
+          const pending = originalFetch.call(this, input, init);
+          Promise.resolve(pending).then(observeResponse).catch(() => {
+          });
+          return pending;
+        };
+      }
+      const proto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+      const originalSend = proto && proto.send;
+      if (proto && typeof originalSend === "function") {
+        proto.send = function boxsizesSend(...args) {
+          this.addEventListener("load", onXhrLoad);
+          return originalSend.apply(this, args);
+        };
+      }
+      return function unwatch() {
+        if (typeof originalFetch === "function") window.fetch = originalFetch;
+        if (proto && typeof originalSend === "function") proto.send = originalSend;
+      };
+    }
+    function readDomPresets() {
+      let rows = [];
+      try {
+        rows = readPresetRows(document);
+      } catch (error) {
+        return;
+      }
+      const result = catalogStore.noteDomPresets(rows);
+      if (!result.changed) return;
+      debug("presets", rows.length);
+      publishCatalog(result.catalog);
+    }
+    function restoreCatalog() {
+      try {
+        const raw = document.documentElement.getAttribute(CATALOG_ATTR);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (!Array.isArray(saved) || !saved.length) return;
+        const result = catalogStore.notePayload({
+          packageTypes: saved.map((box) => ({
+            name: box.name,
+            length: box.l,
+            width: box.w,
+            height: box.h
+          })),
+          presets: saved.filter((box) => box && box.shortcut).map((box) => ({
+            name: box.name,
+            hotkey: box.shortcut
+          }))
+        });
+        setCatalog(result.catalog);
+      } catch (error) {
+      }
+    }
     function armed() {
       return Date.now() < armUntil;
     }
@@ -791,7 +1687,7 @@
       }
       chain = chain.then(() => runCommand(data)).catch((error) => debug(error));
     }
-    function applySeen(name) {
+    async function applySeen(name) {
       if (paused || !auto || !armed()) {
         lastName = readPackageName(document);
         armedName = "";
@@ -801,44 +1697,43 @@
         armedName = "";
         return;
       }
-      const box2 = boxByName(name);
-      if (!box2) {
+      const box = boxByName(name, catalogStore.catalog());
+      if (!box) {
         lastName = name;
         armedName = name;
         return;
       }
-      if (dimensionsMatch(document, box2)) {
-        lastName = name;
-        armedName = name;
-        return;
-      }
-      const size = findSizeInputs(document);
-      if (!size.L || !size.W || !size.H) {
-        armedName = "";
-        return;
-      }
-      const wrote = fillDimensions(document, box2, { focus: false });
-      if (!wrote) {
-        armedName = "";
-        return;
+      const already = dimensionsMatch(document, box);
+      if (!already) {
+        const size = findSizeInputs(document);
+        if (!size.L || !size.W || !size.H) {
+          armedName = "";
+          return;
+        }
+        const wrote = fillDimensions(document, box, { focus: false });
+        if (!wrote) {
+          armedName = "";
+          return;
+        }
       }
       lastName = name;
       armedName = name;
       armUntil = 0;
-      reply({ type: "auto", name: box2.name, size: formatSize(box2), mismatch: Boolean(box2.mismatch) });
-      reinforce(name, box2);
+      const service = await applyService(document, box);
+      reply({ type: "auto", name: box.name, size: formatSize(box), service });
+      if (!already) reinforce(name, box);
     }
-    function reinforce(name, box2) {
+    function reinforce(name, box) {
       window.clearTimeout(retryTimer);
       let passes = 2;
-      const field = findSizeInputs(document).L;
+      const field2 = findSizeInputs(document).L;
       const again = () => {
         if (passes <= 0) return;
         passes -= 1;
         retryTimer = window.setTimeout(() => {
-          const sameForm = findSizeInputs(document).L === field;
-          if (sameForm && !paused && auto && namesMatch(readPackageName(document), name) && !dimensionsMatch(document, box2)) {
-            fillDimensions(document, box2, { focus: false });
+          const sameForm = findSizeInputs(document).L === field2;
+          if (sameForm && !paused && auto && namesMatch(readPackageName(document), name) && !dimensionsMatch(document, box)) {
+            fillDimensions(document, box, { focus: false });
           }
           again();
         }, 450);
@@ -856,10 +1751,20 @@
       }
       armedName = name;
       window.clearTimeout(pendingTimer);
-      pendingTimer = window.setTimeout(() => applySeen(name), 250);
+      pendingTimer = window.setTimeout(() => {
+        chain = chain.then(() => applySeen(name)).catch((error) => debug(error));
+      }, 250);
     }
     const observer = new MutationObserver(onCommand);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: [CMD_ATTR] });
+    unwatchNetwork = watchNetwork();
+    domObserver = new MutationObserver(() => {
+      window.clearTimeout(domTimer);
+      domTimer = window.setTimeout(readDomPresets, 250);
+    });
+    domObserver.observe(document.documentElement, { childList: true, subtree: true });
+    restoreCatalog();
+    readDomPresets();
     const interval = window.setInterval(tick, 500);
     document.addEventListener("pointerdown", onUserAction, true);
     document.addEventListener("keydown", onUserAction, true);
@@ -867,11 +1772,14 @@
     onCommand();
     globalThis.__BOXSIZES_CLEANUP__ = function cleanupBoxSizes() {
       observer.disconnect();
+      if (domObserver) domObserver.disconnect();
+      unwatchNetwork();
       window.clearInterval(interval);
       document.removeEventListener("pointerdown", onUserAction, true);
       document.removeEventListener("keydown", onUserAction, true);
       window.clearTimeout(pendingTimer);
       window.clearTimeout(retryTimer);
+      window.clearTimeout(domTimer);
       document.documentElement.removeAttribute("data-boxsizes-page");
     };
   }

@@ -1,10 +1,12 @@
-import { boxByName, formatSize, namesMatch } from "./boxes.js";
+import { boxByName, formatSize, namesMatch, setCatalog } from "./boxes.js";
+import { CATALOG_ATTR, CATALOG_EVENT, createCatalogStore, readPresetRows } from "./catalog.js";
 import { hostAllowed } from "./sites.js";
 import {
   CMD_ATTR,
   MENU_SELECTOR,
   RES_ATTR,
   applyBox,
+  applyService,
   dimensionsMatch,
   fillDimensions,
   findPackageControl,
@@ -50,6 +52,128 @@ function boot() {
   let retryTimer = 0;
   let chain = Promise.resolve();
   let armUntil = 0;
+  const catalogStore = createCatalogStore();
+  let unwatchNetwork = function unwatchIdle() {};
+  let domTimer = 0;
+  let domObserver = null;
+
+  function publishCatalog(catalog) {
+    setCatalog(catalog);
+    const json = JSON.stringify(catalog);
+    if (document.documentElement.getAttribute(CATALOG_ATTR) !== json) {
+      document.documentElement.setAttribute(CATALOG_ATTR, json);
+    }
+    try {
+      const event = new CustomEvent(CATALOG_EVENT, { detail: catalog });
+      document.dispatchEvent(event);
+      window.dispatchEvent(new CustomEvent(CATALOG_EVENT, { detail: catalog }));
+    } catch (error) {
+      // The attribute is what the content script reads.
+    }
+  }
+
+  function ingestData(data) {
+    const result = catalogStore.notePayload(data);
+    if (!result.changed) return;
+    debug("catalog", result.catalog.length);
+    publishCatalog(result.catalog);
+  }
+
+  function ingestText(text) {
+    if (typeof text !== "string" || text.length > 2500000) return;
+    const start = text.trimStart()[0];
+    if (start !== "{" && start !== "[") return;
+    try {
+      ingestData(JSON.parse(text));
+    } catch (error) {
+      // Not a JSON catalog.
+    }
+  }
+
+  function observeResponse(response) {
+    try {
+      if (!response || typeof response.clone !== "function") return;
+      const headers = response.headers;
+      const type = headers && typeof headers.get === "function" ? headers.get("content-type") || "" : "";
+      if (type && !/json|text\/plain|graphql/i.test(type)) return;
+      response.clone().text().then(ingestText).catch(() => {});
+    } catch (error) {
+      // A body that cannot be cloned is ignored.
+    }
+  }
+
+  function onXhrLoad() {
+    try {
+      if (this.responseType === "json") {
+        if (this.response) ingestData(this.response);
+        return;
+      }
+      if (this.responseType && this.responseType !== "text") return;
+      ingestText(this.responseText);
+    } catch (error) {
+      // responseText throws for non-text response types.
+    }
+  }
+
+  function watchNetwork() {
+    const originalFetch = window.fetch;
+    if (typeof originalFetch === "function") {
+      window.fetch = function boxsizesFetch(input, init) {
+        const pending = originalFetch.call(this, input, init);
+        Promise.resolve(pending).then(observeResponse).catch(() => {});
+        return pending;
+      };
+    }
+    const proto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+    const originalSend = proto && proto.send;
+    if (proto && typeof originalSend === "function") {
+      proto.send = function boxsizesSend(...args) {
+        this.addEventListener("load", onXhrLoad);
+        return originalSend.apply(this, args);
+      };
+    }
+    return function unwatch() {
+      if (typeof originalFetch === "function") window.fetch = originalFetch;
+      if (proto && typeof originalSend === "function") proto.send = originalSend;
+    };
+  }
+
+  function readDomPresets() {
+    let rows = [];
+    try {
+      rows = readPresetRows(document);
+    } catch (error) {
+      return;
+    }
+    const result = catalogStore.noteDomPresets(rows);
+    if (!result.changed) return;
+    debug("presets", rows.length);
+    publishCatalog(result.catalog);
+  }
+
+  function restoreCatalog() {
+    try {
+      const raw = document.documentElement.getAttribute(CATALOG_ATTR);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!Array.isArray(saved) || !saved.length) return;
+      const result = catalogStore.notePayload({
+        packageTypes: saved.map((box) => ({
+          name: box.name,
+          length: box.l,
+          width: box.w,
+          height: box.h,
+        })),
+        presets: saved.filter((box) => box && box.shortcut).map((box) => ({
+          name: box.name,
+          hotkey: box.shortcut,
+        })),
+      });
+      setCatalog(result.catalog);
+    } catch (error) {
+      // The next response will fill the catalog.
+    }
+  }
 
   function armed() {
     return Date.now() < armUntil;
@@ -117,7 +241,7 @@ function boot() {
     chain = chain.then(() => runCommand(data)).catch((error) => debug(error));
   }
 
-  function applySeen(name) {
+  async function applySeen(name) {
     if (paused || !auto || !armed()) {
       lastName = readPackageName(document);
       armedName = "";
@@ -127,32 +251,31 @@ function boot() {
       armedName = "";
       return;
     }
-    const box = boxByName(name);
+    const box = boxByName(name, catalogStore.catalog());
     if (!box) {
       lastName = name;
       armedName = name;
       return;
     }
-    if (dimensionsMatch(document, box)) {
-      lastName = name;
-      armedName = name;
-      return;
-    }
-    const size = findSizeInputs(document);
-    if (!size.L || !size.W || !size.H) {
-      armedName = "";
-      return;
-    }
-    const wrote = fillDimensions(document, box, { focus: false });
-    if (!wrote) {
-      armedName = "";
-      return;
+    const already = dimensionsMatch(document, box);
+    if (!already) {
+      const size = findSizeInputs(document);
+      if (!size.L || !size.W || !size.H) {
+        armedName = "";
+        return;
+      }
+      const wrote = fillDimensions(document, box, { focus: false });
+      if (!wrote) {
+        armedName = "";
+        return;
+      }
     }
     lastName = name;
     armedName = name;
     armUntil = 0;
-    reply({ type: "auto", name: box.name, size: formatSize(box), mismatch: Boolean(box.mismatch) });
-    reinforce(name, box);
+    const service = await applyService(document, box);
+    reply({ type: "auto", name: box.name, size: formatSize(box), service });
+    if (!already) reinforce(name, box);
   }
 
   function reinforce(name, box) {
@@ -186,11 +309,21 @@ function boot() {
     }
     armedName = name;
     window.clearTimeout(pendingTimer);
-    pendingTimer = window.setTimeout(() => applySeen(name), 250);
+    pendingTimer = window.setTimeout(() => {
+      chain = chain.then(() => applySeen(name)).catch((error) => debug(error));
+    }, 250);
   }
 
   const observer = new MutationObserver(onCommand);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: [CMD_ATTR] });
+  unwatchNetwork = watchNetwork();
+  domObserver = new MutationObserver(() => {
+    window.clearTimeout(domTimer);
+    domTimer = window.setTimeout(readDomPresets, 250);
+  });
+  domObserver.observe(document.documentElement, { childList: true, subtree: true });
+  restoreCatalog();
+  readDomPresets();
   const interval = window.setInterval(tick, 500);
   document.addEventListener("pointerdown", onUserAction, true);
   document.addEventListener("keydown", onUserAction, true);
@@ -199,11 +332,14 @@ function boot() {
 
   globalThis.__BOXSIZES_CLEANUP__ = function cleanupBoxSizes() {
     observer.disconnect();
+    if (domObserver) domObserver.disconnect();
+    unwatchNetwork();
     window.clearInterval(interval);
     document.removeEventListener("pointerdown", onUserAction, true);
     document.removeEventListener("keydown", onUserAction, true);
     window.clearTimeout(pendingTimer);
     window.clearTimeout(retryTimer);
+    window.clearTimeout(domTimer);
     document.documentElement.removeAttribute("data-boxsizes-page");
   };
 }

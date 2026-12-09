@@ -1,17 +1,27 @@
 # Box Sizes
 
-Fills ShipStation package dimensions from the saved box list. Chrome and Firefox are packaged separately.
+Fills ShipStation package dimensions from the package types on the account. Chrome and Firefox are packaged separately.
 
-On [ship4.shipstation.com](https://ship4.shipstation.com/), a **Boxes** button opens cards for each saved box. Click a card, or press its Control shortcut, and the widget picks that box in ShipStation's Package list, fills length, width, and height with the saved size, then reads the form back. If the package or any size didn't stick, a red message says what the order shows so staff can fix it before printing.
+On [ship4.shipstation.com](https://ship4.shipstation.com/), a **Boxes** button opens a card for each package type. Click a card, or press its preset hotkey, and the widget picks that box in ShipStation's Package list, fills length, width, and height with that package type's inches, then reads the form back. If the package or any size didn't stick, a red message says what the order shows so staff can fix it before printing.
 
-With Auto on, picking a saved box yourself in ShipStation's own Package list also fills its saved size. Opening or switching orders never changes an order's size.
+With Auto on, picking a package yourself in ShipStation's own Package list also fills that package type's inches. Opening or switching orders never changes an order's size.
 
-Two names do not match their saved size. The extension uses the saved inches:
+## Service
 
-- `12x17x12` is 22 × 17 × 12
-- `60x4x4` is 61 × 4.15 × 4.15
+Picking a box also sets the service, from `src/ship-rules.js`, using the 2025–2026 practice. This runs when the order’s requested ship via is **Best Way** or **US Mail**. US Mail comes in as Priority Mail, then follows the box. First Class, Media, Next Day, 2nd Day, pickup, and 3rd party stay as they are. The label is chosen on the account **UPS . 01**. An account named “Do not USE” is never picked.
 
-`src/` is the widget: the box list, the fill, and the panel. It is not an installable package. `assets/` is the popup and icons. Each browser gets its own manifest and its own output.
+| Box and weight | Service |
+|---|---|
+| #0, #2, #5 Mailer | left on USPS |
+| Under 1 lb | left on USPS |
+| Weight missing | not changed; the widget asks for the weight |
+| Fits in 12 × 12 × 12, 1–9 lb | UPS Ground Saver (SurePost) |
+| Fits in 12 × 12 × 12, 10–15 lb | UPS Ground |
+| 15×15×15 up to 14 lb | SurePost |
+| 24×12×6 up to 9 lb | SurePost |
+| 16 lb and up, and any larger box | UPS Ground |
+
+`src/` is the widget: the catalog reader, the fill, and the panel. It is not an installable package. `assets/` is the popup and icons. Each browser gets its own manifest and its own output.
 
 ## Chrome
 
@@ -52,6 +62,6 @@ Put the hostname in the `SITES` array in `src/sites.js`. A `*.shipstation.com` h
 
 ## Change a box
 
-Edit `src/boxes.js`. `s.mapper.md` is the same list, for reading.
+Add or edit the package type in ShipStation. The name and the inches come from that package type. A preset with the same name supplies the hotkey. The Manage Presets dialog shows Name, Hotkey, and Actions. A package type with no preset still appears, with no shortcut. The widget reads these when Configure Shipment is open. No extension edit is required.
 
 This folder is its own git repo: https://github.com/BrentonWengerd/boxsizes. It is not part of the ship connector repo.

@@ -1,12 +1,28 @@
-import { BOXES, boxByName, boxByShortcut, formatSize, shortcutFromEvent } from "./boxes.js";
+import { ariaShortcut, boxByName, boxByShortcut, formatSize, sanitizeCatalog, setCatalog } from "./boxes.js";
+import { CATALOG_ATTR, CATALOG_EVENT } from "./catalog.js";
 import { hostAllowed } from "./sites.js";
 import { CMD_ATTR, RES_ATTR, applyBox, inspectForm } from "./fill.js";
+import { describeFill, withService } from "./report.js";
 import { WIDGET_CSS } from "./styles.js";
+import {
+  APPLY_MESSAGE,
+  CONFIG_MESSAGE,
+  WINDOW_CHOICES,
+  WINDOW_MESSAGE,
+  WINDOW_MODE_POPUP,
+  choiceWindowAction,
+  loadWindowAction,
+  normalizeWindowMode,
+} from "./window-mode.js";
 
 let resultObserver = null;
 let statusTimer = 0;
 let keyListener = null;
 let resizeListener = null;
+let outsideListener = null;
+let shadowListener = null;
+let runtimeListener = null;
+let storageListener = null;
 
 if (hostAllowed(location.hostname)) {
   mount();
@@ -15,11 +31,28 @@ if (hostAllowed(location.hostname)) {
   }, 2000);
 }
 
+function listenRuntime(handler) {
+  const onMessage = chrome.runtime && chrome.runtime.onMessage;
+  if (runtimeListener && onMessage) onMessage.removeListener(runtimeListener);
+  runtimeListener = handler;
+  if (onMessage) onMessage.addListener(runtimeListener);
+}
+
+function listenStorage(handler) {
+  const onChanged = chrome.storage && chrome.storage.onChanged;
+  if (storageListener && onChanged) onChanged.removeListener(storageListener);
+  storageListener = handler;
+  if (onChanged) onChanged.addListener(storageListener);
+}
+
 function mount() {
   if (resultObserver) resultObserver.disconnect();
   window.clearInterval(statusTimer);
   if (keyListener) document.removeEventListener("keydown", keyListener, true);
   if (resizeListener) window.removeEventListener("resize", resizeListener);
+  if (outsideListener) document.removeEventListener("pointerdown", outsideListener, true);
+  outsideListener = null;
+  shadowListener = null;
   document.getElementById("boxsizes-root")?.remove();
 
   const host = document.createElement("div");
@@ -50,16 +83,40 @@ function mount() {
   const dot = launcher.querySelector(".bs-dot");
 
   const panel = el("section", "bs-panel");
-  panel.hidden = false;
+  panel.hidden = true;
   panel.setAttribute("aria-label", "Box sizes");
   const header = el("div", "bs-header");
   const title = el("div", "bs-title", "Box sizes");
   const autoButton = el("button", "bs-auto", "Auto");
   autoButton.type = "button";
-  autoButton.title = "When you pick a saved box in ShipStation's Package list, fill its saved size.";
+  autoButton.title = "When you pick a package in ShipStation's Package list, fill its inches.";
   const hideButton = el("button", "bs-hide", "Hide");
   hideButton.type = "button";
-  header.append(title, autoButton, hideButton);
+  const settings = el("div", "bs-settings");
+  const gearButton = el("button", "bs-gear");
+  gearButton.type = "button";
+  gearButton.setAttribute("aria-label", "Settings");
+  gearButton.title = "Settings";
+  gearButton.setAttribute("aria-haspopup", "menu");
+  gearButton.setAttribute("aria-expanded", "false");
+  gearButton.setAttribute("aria-controls", "bs-window-menu");
+  gearButton.append(gearIcon());
+  const menu = el("div", "bs-menu");
+  menu.id = "bs-window-menu";
+  menu.hidden = true;
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Settings");
+  const choices = new Map();
+  for (const choice of WINDOW_CHOICES) {
+    const button = el("button", "bs-choice", choice.label);
+    button.type = "button";
+    button.setAttribute("role", "menuitemradio");
+    button.dataset.mode = choice.mode;
+    choices.set(choice.mode, button);
+    menu.append(button);
+  }
+  settings.append(gearButton, menu);
+  header.append(title, autoButton, hideButton, settings);
   const search = el("input", "bs-search");
   search.type = "search";
   search.placeholder = "Search boxes";
@@ -93,13 +150,39 @@ function mount() {
   let fittedToColumn = false;
   let fitTries = 0;
   let userPlaced = false;
+  let windowMode = "page";
+  let menuOpen = false;
+  let modeTouched = false;
   let storageReady = false;
   let seenPath = location.pathname;
   let activeName = "";
   let applying = false;
   let toastTimer = 0;
   let seq = 0;
+  let catalog = [];
+  let catalogJson = "";
   const pending = new Map();
+
+  function useCatalog(next, { persist = false } = {}) {
+    const clean = sanitizeCatalog(next);
+    const json = JSON.stringify(clean);
+    if (json === catalogJson) return;
+    catalogJson = json;
+    catalog = clean;
+    setCatalog(catalog);
+    render(search.value);
+    if (persist && catalog.length) storageSet({ boxCatalog: catalog });
+  }
+
+  function readCatalogAttr() {
+    const raw = document.documentElement.getAttribute(CATALOG_ATTR);
+    if (!raw) return;
+    try {
+      useCatalog(JSON.parse(raw), { persist: true });
+    } catch (error) {
+      // Ignore a partial attribute write.
+    }
+  }
 
   function place(nextLeft, nextTop, nextWidth, nextHeight) {
     if (nextWidth) width = clampWidth(nextWidth);
@@ -134,8 +217,30 @@ function mount() {
     storageSet({ placed: true, left, top, width, height });
   }
 
+  function ownWindow() {
+    return windowMode === WINDOW_MODE_POPUP;
+  }
+
+  function concealForOwnWindow() {
+    panel.hidden = true;
+    launcher.setAttribute("aria-pressed", "true");
+  }
+
+  function revealPagePanel() {
+    open = true;
+    panel.hidden = false;
+    launcher.setAttribute("aria-pressed", "true");
+    if (userPlaced) place(left, top, width);
+    else dock();
+  }
+
   function setOpen(next) {
+    if (ownWindow()) {
+      concealForOwnWindow();
+      return;
+    }
     open = next;
+    if (!next) setMenuOpen(false);
     panel.hidden = !open;
     launcher.setAttribute("aria-pressed", next ? "true" : "false");
     if (userPlaced) place(left, top, width);
@@ -147,10 +252,50 @@ function mount() {
     autoFill = next;
     autoButton.setAttribute("aria-pressed", next ? "true" : "false");
     autoButton.title = next
-      ? "Auto-fill is on. Picking a saved box in ShipStation's Package list fills its saved size. Opening an order never changes it."
-      : "Auto-fill is off. Click a card or use a Control shortcut.";
+      ? "Auto-fill is on. Picking a package in ShipStation's Package list fills its inches. Opening an order never changes it."
+      : "Auto-fill is off. Click a card or use its preset hotkey.";
     send({ type: "config", autoFill });
     storageSet({ autoFill });
+  }
+
+  function markWindowMode() {
+    for (const [mode, button] of choices) {
+      const on = mode === windowMode;
+      button.setAttribute("aria-checked", on ? "true" : "false");
+      button.classList.toggle("bs-on", on);
+    }
+  }
+
+  function setMenuOpen(next) {
+    menuOpen = next;
+    menu.hidden = !next;
+    gearButton.setAttribute("aria-expanded", next ? "true" : "false");
+    if (!next) return;
+    const current = choices.get(windowMode) || choices.get("page");
+    if (current) current.focus({ preventScroll: true });
+  }
+
+  function chooseWindowMode(mode) {
+    modeTouched = true;
+    windowMode = normalizeWindowMode(mode);
+    markWindowMode();
+    setMenuOpen(false);
+    gearButton.focus({ preventScroll: true });
+    if (ownWindow()) concealForOwnWindow();
+    else revealPagePanel();
+    storageSet({ windowMode }, () => {
+      requestWindow(choiceWindowAction(windowMode));
+    });
+  }
+
+  function requestWindow(action) {
+    try {
+      chrome.runtime.sendMessage({ type: WINDOW_MESSAGE, action }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (error) {
+      // The panel still works if the background worker is unavailable.
+    }
   }
 
   function showToast(message) {
@@ -166,11 +311,15 @@ function mount() {
 
   function render(query) {
     const q = query.trim().toLowerCase();
-    const shown = BOXES.filter((box) => {
+    const shown = catalog.filter((box) => {
       if (!q) return true;
-      return `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut}`.toLowerCase().includes(q);
+      return `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut || ""}`.toLowerCase().includes(q);
     });
     list.replaceChildren();
+    if (!catalog.length) {
+      list.append(el("p", "bs-empty", "Waiting for the shipment form."));
+      return;
+    }
     if (!shown.length) {
       list.append(el("p", "bs-empty", "No box matches that search."));
       return;
@@ -182,18 +331,17 @@ function mount() {
     const button = el("button", "bs-card");
     button.type = "button";
     button.dataset.name = box.name;
-    if (box.mismatch) button.classList.add("bs-warn");
     if (box.name === activeName) button.classList.add("bs-on");
-    button.setAttribute("aria-keyshortcuts", box.shortcut.replace("Ctrl+", "Control+"));
+    const shortcut = String(box.shortcut || "").trim();
+    const aria = ariaShortcut(shortcut);
+    if (aria) button.setAttribute("aria-keyshortcuts", aria);
     const topRow = el("span", "bs-card-top");
-    topRow.append(el("span", "bs-name", box.name), kbd(box.shortcut));
+    topRow.append(el("span", "bs-name", box.name));
+    if (shortcut) topRow.append(kbd(shortcut));
     button.append(topRow, el("span", "bs-dims", formatSize(box)));
-    if (box.mismatch) {
-      button.title = `${box.name} is saved as ${formatSize(box)} inches.`;
-      button.append(el("span", "bs-flag", "Name differs"));
-    } else {
-      button.title = `${box.name}, ${formatSize(box)} inches, ${box.shortcut}`;
-    }
+    button.title = shortcut
+      ? `${box.name}, ${formatSize(box)} inches, ${shortcut}`
+      : `${box.name}, ${formatSize(box)} inches`;
     button.addEventListener("click", () => onApply(box));
     return button;
   }
@@ -210,7 +358,7 @@ function mount() {
     const form = inspectForm(document);
     dot.classList.toggle("ready", form.ready);
     if (!applying) {
-      const current = form.packageName ? boxByName(form.packageName) : null;
+      const current = form.packageName ? boxByName(form.packageName, catalog) : null;
       const name = current ? current.name : "";
       if (name !== activeName) markActive(name);
     }
@@ -240,7 +388,7 @@ function mount() {
       const timer = window.setTimeout(() => {
         pending.delete(id);
         resolve(null);
-      }, 5000);
+      }, 12000);
       pending.set(id, (result) => {
         window.clearTimeout(timer);
         resolve(result);
@@ -253,21 +401,21 @@ function mount() {
           l: box.l,
           w: box.w,
           h: box.h,
-          mismatch: box.mismatch,
-          shortcut: box.shortcut,
+          shortcut: box.shortcut || "",
         },
       });
     });
   }
 
   async function onApply(box) {
-    if (applying) return;
+    if (applying || !box) return null;
     applying = true;
     markActive(box.name);
     try {
       let result = await requestApply(box);
       if (!result) result = await applyBox(document, box, { focus: true });
-      showToast(describe(box, result));
+      showToast(describeFill(box, result));
+      return result;
     } finally {
       applying = false;
       updateStatus();
@@ -275,6 +423,7 @@ function mount() {
   }
 
   resultObserver = new MutationObserver(() => {
+    readCatalogAttr();
     const raw = document.documentElement.getAttribute(RES_ATTR);
     if (!raw) return;
     document.documentElement.removeAttribute(RES_ATTR);
@@ -291,16 +440,44 @@ function mount() {
       return;
     }
     if (data.type === "auto") {
-      showToast(data.mismatch ? `Filled saved size ${data.size}` : `Filled ${data.size}`);
+      showToast(withService(`Filled ${data.size}`, data.service));
       updateStatus();
     }
   });
-  resultObserver.observe(document.documentElement, { attributes: true, attributeFilter: [RES_ATTR] });
+  resultObserver.observe(document.documentElement, { attributes: true, attributeFilter: [RES_ATTR, CATALOG_ATTR] });
+  document.addEventListener(CATALOG_EVENT, (event) => {
+    if (Array.isArray(event.detail)) useCatalog(event.detail, { persist: true });
+  });
+  readCatalogAttr();
 
   search.addEventListener("input", () => render(search.value));
   hideButton.addEventListener("click", () => setOpen(false));
   autoButton.addEventListener("click", () => setAuto(!autoFill));
-  launcher.addEventListener("click", () => setOpen(!open));
+  launcher.addEventListener("click", () => {
+    if (ownWindow()) {
+      requestWindow("popup");
+      return;
+    }
+    setOpen(!open);
+  });
+  gearButton.addEventListener("click", () => setMenuOpen(!menuOpen));
+  for (const [mode, button] of choices) {
+    button.addEventListener("click", () => chooseWindowMode(mode));
+  }
+  shadowListener = (event) => {
+    if (!menuOpen) return;
+    if (settings.contains(event.target)) return;
+    setMenuOpen(false);
+  };
+  outsideListener = (event) => {
+    if (!menuOpen) return;
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    if (path.includes(host) || path.includes(settings)) return;
+    setMenuOpen(false);
+  };
+  shadow.addEventListener("pointerdown", shadowListener);
+  document.addEventListener("pointerdown", outsideListener, true);
+  markWindowMode();
   bindMove(header);
   bindResize(resizeWidth);
   bindResizeHeight(resizeHeight);
@@ -313,7 +490,6 @@ function mount() {
   window.addEventListener("resize", resizeListener);
 
   render("");
-  if (onOrdersPage()) setOpen(true);
   dock();
   window.requestAnimationFrame(() => {
     if (host.isConnected) dock();
@@ -327,37 +503,102 @@ function mount() {
         fittedToColumn = false;
         fitTries = 0;
       }
-      if (onOrdersPage()) setOpen(true);
+      if (onOrdersPage() && !ownWindow()) setOpen(true);
     }
-    if (open && !userPlaced && !fittedToColumn && fitTries < 40) {
+    if (open && !userPlaced && !fittedToColumn && fitTries < 40 && !ownWindow()) {
       fitTries += 1;
       dock();
     }
   }, 400);
 
-  storageGet({ autoFill: true, placed: false, left: 12, top: 68, width: 520, height: 640 }).then((data) => {
+  storageGet({
+    autoFill: true,
+    placed: false,
+    left: 12,
+    top: 68,
+    width: 520,
+    height: 640,
+    windowMode: "page",
+  }).then((data) => {
     if (!host.isConnected) return;
     storageReady = true;
     setAuto(data.autoFill !== false);
+    if (!modeTouched) {
+      windowMode = normalizeWindowMode(data.windowMode);
+      markWindowMode();
+      const action = loadWindowAction(windowMode);
+      if (action) {
+        concealForOwnWindow();
+        requestWindow(action);
+      }
+    }
     if (data.placed && !userPlaced) {
       userPlaced = true;
       fittedToColumn = true;
       place(Number(data.left) || 12, Number(data.top) || 68, Number(data.width) || 520, Number(data.height) || 640);
     }
-    if (onOrdersPage()) setOpen(true);
+    if (ownWindow()) concealForOwnWindow();
+    else if (onOrdersPage()) setOpen(true);
+    else {
+      open = true;
+      panel.hidden = false;
+      launcher.setAttribute("aria-pressed", "true");
+    }
     if (!userPlaced) dock();
     updateStatus();
   });
 
+  listenRuntime((message, sender, sendResponse) => {
+    if (!message || typeof message !== "object" || !host.isConnected) return;
+    if (message.type === APPLY_MESSAGE) {
+      onApply(message.box).then(
+        (result) => sendResponse({ ok: true, result }),
+        () => sendResponse({ ok: false, reason: "failed" }),
+      );
+      return true;
+    }
+    if (message.type === CONFIG_MESSAGE) {
+      setAuto(message.autoFill !== false);
+      sendResponse({ ok: true });
+      return true;
+    }
+  });
+
+  listenStorage((changes, area) => {
+    if (area !== "local" || !host.isConnected || !changes) return;
+    if (changes.windowMode) {
+      const next = normalizeWindowMode(changes.windowMode.newValue);
+      if (next !== windowMode) {
+        windowMode = next;
+        modeTouched = true;
+        markWindowMode();
+        if (ownWindow()) concealForOwnWindow();
+        else revealPagePanel();
+      }
+    }
+    if (changes.autoFill && (changes.autoFill.newValue !== false) !== autoFill) {
+      setAuto(changes.autoFill.newValue !== false);
+    }
+    if (changes.boxCatalog && Array.isArray(changes.boxCatalog.newValue)) {
+      useCatalog(changes.boxCatalog.newValue, { persist: false });
+    }
+  });
+
   function onKey(event) {
+    if (event.key === "Escape" && menuOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      setMenuOpen(false);
+      gearButton.focus({ preventScroll: true });
+      return;
+    }
     if (event.key === "Escape" && open && pathHas(event, "bs-panel")) {
       event.preventDefault();
       setOpen(false);
       return;
     }
     if (pathHas(event, "bs-search")) return;
-    const shortcut = shortcutFromEvent(event);
-    const box = shortcut ? boxByShortcut(shortcut) : null;
+    const box = boxByShortcut(event, catalog);
     if (!box) return;
     event.preventDefault();
     event.stopPropagation();
@@ -367,7 +608,7 @@ function mount() {
   function bindMove(handle) {
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
-      if (event.target.closest("button, input, a, .bs-resize")) return;
+      if (event.target.closest("button, input, a, .bs-resize, .bs-menu, .bs-settings")) return;
       event.preventDefault();
       handle.setPointerCapture(event.pointerId);
       const startX = event.clientX;
@@ -439,23 +680,6 @@ function mount() {
 
 }
 
-function describe(box, result) {
-  const size = formatSize(box);
-  if (!result || (!result.dimsSet && !result.packageSet)) {
-    return "Couldn't find the package size fields. Open an order, then try again.";
-  }
-  if (result.verified === false && !result.stale) {
-    const got = result.got || {};
-    const shown = [got.L, got.W, got.H].map((v) => (v === null || v === undefined ? "?" : v)).join(" × ");
-    const pkg = result.packageName || "not set";
-    return `⚠ Check this order: package is “${pkg}”, size is ${shown}. Expected ${box.name} at ${size}.`;
-  }
-  if (result.dimsSet && box.mismatch) return `Applied saved size ${size}`;
-  if (result.dimsSet && result.packageSet) return `Applied ${box.name}`;
-  if (result.dimsSet) return `Filled size ${size}`;
-  return `Set package to ${box.name}`;
-}
-
 function pathHas(event, className) {
   return event.composedPath().some((node) => node?.classList?.contains(className));
 }
@@ -471,6 +695,23 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+function gearIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("fill", "currentColor");
+  path.setAttribute("fill-rule", "evenodd");
+  path.setAttribute(
+    "d",
+    "M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.31-.08.63-.08.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z",
+  );
+  svg.append(path);
+  return svg;
 }
 
 function pin(node, prop, value) {
@@ -597,10 +838,13 @@ function storageGet(defaults) {
   });
 }
 
-function storageSet(data) {
+function storageSet(data, done) {
   try {
-    chrome.storage.local.set(data);
+    chrome.storage.local.set(data, () => {
+      void chrome.runtime.lastError;
+      if (typeof done === "function") done();
+    });
   } catch (error) {
-    // The widget still works if storage is unavailable.
+    if (typeof done === "function") done();
   }
 }

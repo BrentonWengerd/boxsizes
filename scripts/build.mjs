@@ -12,6 +12,8 @@ const bundles = [
   ["src/page-world.js", "page-world.js"],
   ["src/content.js", "content.js"],
   ["src/popup.js", "popup.js"],
+  ["src/background.js", "background.js"],
+  ["src/panel.js", "panel.js"],
 ];
 
 function readManifest(dir) {
@@ -21,6 +23,7 @@ function readManifest(dir) {
 function copyAssets(dir) {
   cpSync(join(root, "assets", "popup.html"), join(root, dir, "popup.html"));
   cpSync(join(root, "assets", "popup.css"), join(root, dir, "popup.css"));
+  cpSync(join(root, "assets", "panel.html"), join(root, dir, "panel.html"));
   mkdirSync(join(root, dir, "icons"), { recursive: true });
   cpSync(join(root, "assets", "icons"), join(root, dir, "icons"), { recursive: true });
 }
@@ -49,7 +52,7 @@ function zipChrome(version) {
   rmSync(out, { force: true });
   const result = spawnSync(
     "zip",
-    ["-r", "-X", out, "manifest.json", "page-world.js", "content.js", "popup.js", "popup.html", "popup.css", "icons"],
+    ["-r", "-X", out, "manifest.json", "background.js", "page-world.js", "content.js", "popup.js", "popup.html", "popup.css", "panel.js", "panel.html", "icons"],
     { cwd: join(root, "chrome"), stdio: "inherit" },
   );
   if (result.status !== 0) throw new Error("Could not zip the Chrome extension.");
