@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Berlin Seed Software (box-size.ext)",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "description": "Fill ShipStation package dimensions from your saved box sizes.",
   "permissions": ["storage", "tabs"],
   "host_permissions": [

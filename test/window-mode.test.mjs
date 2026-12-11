@@ -87,8 +87,8 @@ test("firefox keeps a scripts fallback and chrome stays on the service worker", 
   const firefox = JSON.parse(readFileSync(new URL("../firefox/manifest.json", import.meta.url), "utf8"));
   assert.equal(chrome.manifest_version, 3);
   assert.equal(firefox.manifest_version, 3);
-  assert.equal(chrome.version, "1.0.19");
-  assert.equal(firefox.version, "1.0.19");
+  assert.equal(chrome.version, "1.0.20");
+  assert.equal(firefox.version, "1.0.20");
   assert.ok(chrome.permissions.includes("storage"));
   assert.ok(chrome.permissions.includes("tabs"));
   assert.ok(firefox.permissions.includes("storage"));

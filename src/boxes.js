@@ -6,7 +6,6 @@
 
 export const CATALOG_STORAGE_KEY = "boxCatalog";
 export const SIZED_GROUP = "With a size";
-export const UNSIZED_GROUP = "No size yet";
 
 let liveCatalog = [];
 
@@ -77,19 +76,16 @@ export function acceptCatalog(current, incoming, source) {
 export function groupCatalog(catalog, query = "") {
   const q = String(query || "").trim().toLowerCase();
   const sized = [];
-  const unsized = [];
   for (const box of sanitizeCatalog(catalog)) {
+    if (!hasSize(box)) continue;
     if (q) {
       const blob = `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut || ""}`.toLowerCase();
       if (!blob.includes(q)) continue;
     }
-    if (hasSize(box)) sized.push(box);
-    else unsized.push(box);
+    sized.push(box);
   }
-  const groups = [];
-  if (sized.length) groups.push({ title: SIZED_GROUP, boxes: sized });
-  if (unsized.length) groups.push({ title: UNSIZED_GROUP, boxes: unsized });
-  return groups;
+  if (!sized.length) return [];
+  return [{ title: SIZED_GROUP, boxes: sized }];
 }
 
 export function setCatalog(catalog) {
@@ -153,7 +149,7 @@ export function hotkeyMatchesEvent(hotkey, event) {
 export function boxByShortcut(event, catalog = liveCatalog) {
   const list = Array.isArray(catalog) ? catalog : liveCatalog;
   if (!event || typeof event !== "object") return null;
-  return list.find((item) => item && item.shortcut && hotkeyMatchesEvent(item.shortcut, event)) || null;
+  return list.find((item) => item && hasSize(item) && item.shortcut && hotkeyMatchesEvent(item.shortcut, event)) || null;
 }
 
 export function ariaShortcut(text) {

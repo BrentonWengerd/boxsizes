@@ -3,7 +3,6 @@
   // src/boxes.js
   var CATALOG_STORAGE_KEY = "boxCatalog";
   var SIZED_GROUP = "With a size";
-  var UNSIZED_GROUP = "No size yet";
   var liveCatalog = [];
   function normalizeName(value) {
     return String(value || "").toLowerCase().replace(/×/g, "x").replace(/\s+/g, "").trim();
@@ -43,19 +42,16 @@
   function groupCatalog(catalog, query = "") {
     const q = String(query || "").trim().toLowerCase();
     const sized = [];
-    const unsized = [];
     for (const box of sanitizeCatalog(catalog)) {
+      if (!hasSize(box)) continue;
       if (q) {
         const blob = `${box.name} ${box.l} ${box.w} ${box.h} ${box.shortcut || ""}`.toLowerCase();
         if (!blob.includes(q)) continue;
       }
-      if (hasSize(box)) sized.push(box);
-      else unsized.push(box);
+      sized.push(box);
     }
-    const groups = [];
-    if (sized.length) groups.push({ title: SIZED_GROUP, boxes: sized });
-    if (unsized.length) groups.push({ title: UNSIZED_GROUP, boxes: unsized });
-    return groups;
+    if (!sized.length) return [];
+    return [{ title: SIZED_GROUP, boxes: sized }];
   }
   var MODIFIERS = {
     cmd: "meta",
@@ -100,7 +96,7 @@
   function boxByShortcut(event, catalog = liveCatalog) {
     const list = Array.isArray(catalog) ? catalog : liveCatalog;
     if (!event || typeof event !== "object") return null;
-    return list.find((item) => item && item.shortcut && hotkeyMatchesEvent(item.shortcut, event)) || null;
+    return list.find((item) => item && hasSize(item) && item.shortcut && hotkeyMatchesEvent(item.shortcut, event)) || null;
   }
   function ariaShortcut(text) {
     const parsed = parseHotkey(text);
@@ -679,7 +675,8 @@
       }
       const groups = groupCatalog(catalog, query);
       if (!groups.length) {
-        list.append(el("p", "bs-empty", "No box matches that search."));
+        const message = String(query || "").trim() ? "No box matches that search." : "No boxes with a size yet.";
+        list.append(el("p", "bs-empty", message));
         return;
       }
       for (const group of groups) {

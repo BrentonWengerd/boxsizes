@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { visibleCatalog } from "../src/boxes.js";
 
 const SAVED = [
   { name: "#0 Mailer", l: 6, w: 10, h: 2, shortcut: "" },
@@ -62,8 +61,8 @@ test("the page widget and the own window paint the saved catalog first", async (
   const shadow = document.getElementById("boxsizes-root").shadowRoot;
   const titles = [...shadow.querySelectorAll(".bs-group")].map((node) => node.textContent);
   const names = [...shadow.querySelectorAll(".bs-name")].map((node) => node.textContent);
-  assert.deepEqual(titles, ["With a size", "No size yet"]);
-  assert.deepEqual(names, visibleCatalog(SAVED, null).map((box) => box.name));
+  assert.deepEqual(titles, ["With a size"]);
+  assert.deepEqual(names, ["#0 Mailer"]);
   assert.equal(shadow.querySelector(".bs-empty"), null);
 
   const search = shadow.querySelector(".bs-search");
@@ -71,8 +70,9 @@ test("the page widget and the own window paint the saved catalog first", async (
   search.dispatchEvent(new w.Event("input", { bubbles: true }));
   assert.deepEqual(
     [...shadow.querySelectorAll(".bs-group")].map((node) => node.textContent),
-    ["No size yet"],
+    [],
   );
+  assert.equal(shadow.querySelector(".bs-empty").textContent, "No box matches that search.");
   search.value = "";
   search.dispatchEvent(new w.Event("input", { bubbles: true }));
 
@@ -93,7 +93,7 @@ test("the page widget and the own window paint the saved catalog first", async (
   }));
   assert.deepEqual(
     [...shadow.querySelectorAll(".bs-name")].map((node) => node.textContent),
-    ["#0 Mailer", "FedEx Box"],
+    ["#0 Mailer"],
   );
 
   document.dispatchEvent(new w.CustomEvent("boxsizes-catalog", {
@@ -107,11 +107,11 @@ test("the page widget and the own window paint the saved catalog first", async (
   }));
   assert.deepEqual(
     [...shadow.querySelectorAll(".bs-group")].map((node) => node.textContent),
-    ["With a size", "No size yet"],
+    ["With a size"],
   );
   assert.deepEqual(
     [...shadow.querySelectorAll(".bs-name")].map((node) => node.textContent),
-    ["Earth Mat Box", "Letter"],
+    ["Earth Mat Box"],
   );
   const savedWrite = stored.find((entry) => Array.isArray(entry.boxCatalog));
   assert.ok(savedWrite);
@@ -126,11 +126,11 @@ test("the page widget and the own window paint the saved catalog first", async (
   assert.equal(own.querySelector(".bs-empty"), null);
   assert.deepEqual(
     [...own.querySelectorAll(".bs-group")].map((node) => node.textContent),
-    ["With a size", "No size yet"],
+    ["With a size"],
   );
   assert.deepEqual(
     [...own.querySelectorAll(".bs-name")].map((node) => node.textContent),
-    visibleCatalog(SAVED, null).map((box) => box.name),
+    ["#0 Mailer"],
   );
   assert.equal(own.querySelector(".bs-reload").getAttribute("aria-label"), "Reload boxes");
 });

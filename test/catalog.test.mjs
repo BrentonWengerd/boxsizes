@@ -28,6 +28,12 @@ test("preset hotkeys match the modifier they name", () => {
   assert.equal(boxByShortcut({ key: "l", metaKey: true }, cards).name, "12x12x6");
   assert.equal(boxByShortcut({ key: "5", ctrlKey: true }, cards).name, "10x7x5");
   assert.equal(boxByShortcut({ key: "1", metaKey: true }, cards), null);
+  assert.equal(
+    boxByShortcut({ key: "9", metaKey: true }, [
+      { name: "Letter", l: 0, w: 0, h: 0, shortcut: "Cmd + 9" },
+    ]),
+    null,
+  );
 });
 
 test("a package-type payload and a preset payload become cards", () => {
@@ -170,16 +176,15 @@ test("a saved catalog is what the widget shows before a new payload", () => {
   ]);
 });
 
-test("a mixed list splits into the two titles in that order", () => {
+test("a mixed list shows only boxes with a size", () => {
   const groups = groupCatalog([
     { name: "FedEx Box", l: 0, w: 0, h: 0, shortcut: "" },
     { name: "#0 Mailer", l: 6, w: 10, h: 2, shortcut: "" },
     { name: "Letter", l: 0, w: 0, h: 0, shortcut: "" },
     { name: "10x7x5", l: 10, w: 7, h: 5, shortcut: "Ctrl + 5" },
   ]);
-  assert.deepEqual(groups.map((group) => group.title), ["With a size", "No size yet"]);
+  assert.deepEqual(groups.map((group) => group.title), ["With a size"]);
   assert.deepEqual(groups[0].boxes.map((box) => box.name), ["#0 Mailer", "10x7x5"]);
-  assert.deepEqual(groups[1].boxes.map((box) => box.name), ["FedEx Box", "Letter"]);
   const searched = groupCatalog(
     [
       { name: "#0 Mailer", l: 6, w: 10, h: 2, shortcut: "" },
@@ -187,10 +192,10 @@ test("a mixed list splits into the two titles in that order", () => {
     ],
     "fedex",
   );
-  assert.deepEqual(searched.map((group) => group.title), ["No size yet"]);
+  assert.deepEqual(searched, []);
 });
 
-test("all-zero boxes are not in the first group", () => {
+test("all-zero boxes are omitted", () => {
   const mixed = groupCatalog([
     { name: "Tube", l: 0, w: 0, h: 0, shortcut: "" },
     { name: "12x12x6", l: 12, w: 12, h: 6, shortcut: "" },
@@ -202,9 +207,7 @@ test("all-zero boxes are not in the first group", () => {
     { name: "Letter", l: 0, w: 0, h: 0, shortcut: "" },
     { name: "Tube", l: 0, w: 0, h: 0, shortcut: "" },
   ]);
-  assert.equal(onlyZero.length, 1);
-  assert.equal(onlyZero[0].title, "No size yet");
-  assert.equal(onlyZero.some((group) => group.title === "With a size"), false);
+  assert.deepEqual(onlyZero, []);
 });
 
 test("a box with one non-zero side stays in With a size", () => {
@@ -212,11 +215,10 @@ test("a box with one non-zero side stays in With a size", () => {
     { name: "Flat", l: 0, w: 0, h: 0.25, shortcut: "" },
     { name: "Letter", l: 0, w: 0, h: 0, shortcut: "" },
   ]);
+  assert.equal(groups.length, 1);
   assert.equal(groups[0].title, "With a size");
   assert.deepEqual(groups[0].boxes.map((box) => box.name), ["Flat"]);
   assert.equal(hasSize(groups[0].boxes[0]), true);
-  assert.equal(groups[1].title, "No size yet");
-  assert.equal(groups[1].boxes.some((box) => hasSize(box)), false);
 });
 
 test("a package menu on the page is read without customer fields", () => {

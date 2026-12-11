@@ -165,7 +165,10 @@ function mount() {
     }
     const groups = groupCatalog(catalog, query);
     if (!groups.length) {
-      list.append(el("p", "bs-empty", "No box matches that search."));
+      const message = String(query || "").trim()
+        ? "No box matches that search."
+        : "No boxes with a size yet.";
+      list.append(el("p", "bs-empty", message));
       return;
     }
     for (const group of groups) {
